@@ -10,6 +10,15 @@ interface ToastItem {
   variant: 'info' | 'success' | 'warning' | 'error';
 }
 
+export interface LoginResponse {
+  require2FA?: boolean;
+  twoFactorToken?: string;
+  email?: string;
+  userEmail?: string;
+  user?: AuthUser;
+  token?: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
@@ -19,7 +28,9 @@ interface AuthContextValue {
   unreadCount: number;
   terminalLogs: TerminalEntry[];
   toasts: ToastItem[];
-  login: (email: string, password: string) => Promise<AuthUser>;
+  login: (email: string, password: string) => Promise<LoginResponse>;
+  verify2FA: (twoFactorToken: string, code: string) => Promise<AuthUser>;
+  resend2FA: (twoFactorToken: string) => Promise<void>;
   logout: () => void;
   refreshNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
@@ -116,10 +127,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const login = async (email: string, password: string) => {
-    const data = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/login', {
+  const login = async (email: string, password: string): Promise<LoginResponse> => {
+    const data = await apiRequest<LoginResponse>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    });
+
+    if (data.require2FA) {
+      return data;
+    }
+
+    if (data.token && data.user) {
+      setAuthToken(data.token);
+      setUser(data.user);
+      connectSocket(data.token);
+      await refreshNotifications();
+      pushToast({
+        title: `Welcome, ${data.user.fullName}`,
+        message: `Signed in as ${data.user.role}`,
+        variant: 'success',
+      });
+    }
+    return data;
+  };
+
+  const verify2FA = async (twoFactorToken: string, code: string): Promise<AuthUser> => {
+    const data = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/verify-2fa', {
+      method: 'POST',
+      body: JSON.stringify({ twoFactorToken, code }),
     });
     setAuthToken(data.token);
     setUser(data.user);
@@ -127,10 +162,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await refreshNotifications();
     pushToast({
       title: `Welcome, ${data.user.fullName}`,
-      message: `Signed in as ${data.user.role}`,
+      message: `2-Step verification confirmed (${data.user.role})`,
       variant: 'success',
     });
     return data.user;
+  };
+
+  const resend2FA = async (twoFactorToken: string): Promise<void> => {
+    await apiRequest<{ message: string }>('/api/auth/resend-2fa', {
+      method: 'POST',
+      body: JSON.stringify({ twoFactorToken }),
+    });
+    pushToast({
+      title: 'Code Resent',
+      message: 'A new 2-step verification code was sent to rymec.ismart12@gmail.com.',
+      variant: 'info',
+    });
   };
 
   const logout = () => {
@@ -166,6 +213,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         terminalLogs,
         toasts,
         login,
+        verify2FA,
+        resend2FA,
         logout,
         refreshNotifications,
         markNotificationRead,
