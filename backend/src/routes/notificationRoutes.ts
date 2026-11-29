@@ -1,0 +1,47 @@
+import { Router } from 'express';
+import { prisma } from '../lib/prisma';
+import { requireAuth } from '../middleware/auth';
+
+const router = Router();
+
+router.get('/', requireAuth, async (req, res, next) => {
+  try {
+    const notifications = await prisma.notification.findMany({
+      where: { userId: req.user!.userId },
+      orderBy: { createdAt: 'desc' },
+      take: 40,
+    });
+    const unreadCount = await prisma.notification.count({
+      where: { userId: req.user!.userId, isRead: false },
+    });
+    res.json({ success: true, data: { notifications, unreadCount } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/read', requireAuth, async (req, res, next) => {
+  try {
+    const updated = await prisma.notification.updateMany({
+      where: { id: String(req.params.id), userId: req.user!.userId },
+      data: { isRead: true, readAt: new Date() },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/read-all', requireAuth, async (req, res, next) => {
+  try {
+    await prisma.notification.updateMany({
+      where: { userId: req.user!.userId, isRead: false },
+      data: { isRead: true, readAt: new Date() },
+    });
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

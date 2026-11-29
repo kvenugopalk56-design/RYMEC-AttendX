@@ -1,0 +1,1235 @@
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
+import {
+  AttendanceStatus,
+  DeviceStatus,
+  IncidentStatus,
+  RequestStatus,
+  RoleName,
+  SessionStatus,
+  VerificationMethod,
+} from '@prisma/client';
+import { prisma } from '../lib/prisma';
+import { AppError, requireAuth, requireRole } from '../middleware/auth';
+import {
+  extractSubnetPrefix,
+  generateDynamicCode,
+  hashAttendanceCode,
+  verifyAttendanceCodeHash,
+} from '../lib/crypto';
+import { emitSessionEvent, emitTerminalLog } from '../lib/socket';
+import { logAudit } from '../services/auditService';
+import { createNotification, notifyMultipleUsers } from '../services/notificationService';
+import { evaluateSubmissionAnomaly, persistProxyAlertIfFlagged } from '../services/anomalyService';
+import { createOrUpdateRejectionIncident } from '../services/incidentService';
+
+const router = Router();
+
+const codeSubmitLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Too many code submission attempts. Please wait before retrying.',
+    },
+  },
+});
+
+/**
+ * GET /api/sessions
+ * Role-scoped list of class sessions (never exposes codeHash or plaintext codes).
+ */
+router.get('/', requireAuth, async (req, res, next) => {
+  try {
+    const { role, facultyId, studentId, departmentId } = req.user!;
+    let whereClause: Record<string, unknown> = {};
+
+    if (role === RoleName.FACULTY && facultyId) {
+      whereClause = { facultyId };
+    } else if (role === RoleName.STUDENT && studentId) {
+      const enrollments = await prisma.enrollment.findMany({
+        where: { studentId, isActive: true },
+        select: { subjectId: true },
+      });
+      const student = await prisma.student.findUnique({ where: { id: studentId }, select: { sectionId: true } });
+      whereClause = {
+        subjectId: { in: enrollments.map((e) => e.subjectId) },
+        sectionId: student?.sectionId,
+      };
+    } else if (role === RoleName.DEPT_ADMIN && departmentId) {
+      whereClause = { subject: { departmentId } };
+    }
+
+    const sessions = await prisma.classSession.findMany({
+      where: whereClause,
+      include: {
+        subject: { select: { id: true, code: true, name: true, credits: true } },
+        section: { select: { id: true, name: true } },
+        faculty: { include: { user: { select: { fullName: true, email: true } } } },
+        codes: {
+          where: { isActive: true, expiresAt: { gt: new Date() } },
+          select: { id: true, issuedAt: true, expiresAt: true, isActive: true, usageCount: true },
+          take: 1,
+        },
+        _count: {
+          select: { requests: true, records: true, proxyAlerts: true },
+        },
+      },
+      orderBy: [{ sessionDate: 'desc' }, { scheduledStart: 'desc' }],
+      take: 50,
+    });
+
+    const sanitized = sessions.map((s) => ({
+      ...s,
+      hasActiveCode: s.codes.length > 0,
+      activeCodeMeta: s.codes[0] ?? null,
+      codes: undefined,
+    }));
+
+    res.json({ success: true, data: sanitized });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createSessionSchema = z.object({
+  subjectId: z.string().min(1),
+  sectionId: z.string().min(1),
+  room: z.string().min(1),
+  topic: z.string().optional(),
+  durationMinutes: z.coerce.number().min(15).max(180).default(60),
+  openInFinalWindowNow: z.boolean().default(true),
+  barcodeRequired: z.boolean().default(false),
+  wifiSsidExpected: z.string().optional(),
+});
+
+router.post(
+  '/',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = createSessionSchema.parse(req.body);
+      const subject = await prisma.subject.findUnique({ where: { id: body.subjectId } });
+      if (!subject) throw new AppError(404, 'Subject not found', 'NOT_FOUND');
+
+      const facultyId = req.user!.facultyId ?? subject.primaryFacultyId;
+      if (!facultyId) {
+        throw new AppError(400, 'No faculty profile associated with this session', 'INVALID_FACULTY');
+      }
+
+      const now = new Date();
+      const scheduledStart = body.openInFinalWindowNow
+        ? new Date(now.getTime() - (body.durationMinutes - 8) * 60 * 1000)
+        : now;
+      const scheduledEnd = new Date(scheduledStart.getTime() + body.durationMinutes * 60 * 1000);
+      const verificationOpensAt = new Date(scheduledEnd.getTime() - 10 * 60 * 1000);
+
+      const session = await prisma.classSession.create({
+        data: {
+          subjectId: body.subjectId,
+          facultyId,
+          sectionId: body.sectionId,
+          sessionDate: now,
+          scheduledStart,
+          scheduledEnd,
+          verificationOpensAt,
+          startedAt: now,
+          room: body.room,
+          topic: body.topic ?? `${subject.name} Lecture`,
+          status: SessionStatus.ACTIVE,
+          barcodeRequired: body.barcodeRequired,
+          wifiSsidExpected: body.wifiSsidExpected ?? 'RYMEC-CAMPUS-5G',
+        },
+        include: {
+          subject: true,
+          section: true,
+        },
+      });
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'SESSION_CREATED',
+        entityType: 'ClassSession',
+        entityId: session.id,
+        ipAddress: req.ip,
+        terminalLevel: 'OK',
+        terminalMessage: `Session started for ${subject.code} (${session.section.name}) in ${session.room}`,
+      });
+
+      emitSessionEvent(session.id, 'session:started', session);
+      res.status(201).json({ success: true, data: session });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/:id/start',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true, section: true },
+      });
+      if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+      if (req.user!.role === RoleName.FACULTY && session.facultyId !== req.user!.facultyId) {
+        throw new AppError(403, 'You are not assigned to this class session', 'FORBIDDEN');
+      }
+      if (session.status === SessionStatus.FINALIZED) {
+        throw new AppError(400, 'Session is already finalized', 'SESSION_FINALIZED');
+      }
+
+      const updated = await prisma.classSession.update({
+        where: { id: session.id },
+        data: {
+          status: SessionStatus.ACTIVE,
+          startedAt: session.startedAt ?? new Date(),
+        },
+        include: { subject: true, section: true },
+      });
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'SESSION_STARTED',
+        entityType: 'ClassSession',
+        entityId: session.id,
+        ipAddress: req.ip,
+        terminalLevel: 'OK',
+        terminalMessage: `Class ${session.subject.code} (${session.section.name}) marked ACTIVE`,
+      });
+
+      emitSessionEvent(session.id, 'session:started', updated);
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const generateCodeSchema = z.object({
+  overrideFinalWindow: z.boolean().optional().default(false),
+});
+
+/**
+ * POST /api/sessions/:id/generate-code
+ * Generates a cryptographically random 6-char A-Z0-9 code valid for 90 seconds.
+ * Stores ONLY HMAC-SHA256 hash. Returns plaintext code ONLY to authorized Faculty/Admin.
+ */
+router.post(
+  '/:id/generate-code',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = generateCodeSchema.parse(req.body ?? {});
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true, section: true },
+      });
+      if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+      if (req.user!.role === RoleName.FACULTY && session.facultyId !== req.user!.facultyId) {
+        throw new AppError(403, 'Only assigned faculty can generate codes for this session', 'FORBIDDEN');
+      }
+
+      if (session.status === SessionStatus.FINALIZED || session.status === SessionStatus.CANCELLED) {
+        throw new AppError(400, 'Cannot generate code for finalized or cancelled session', 'INVALID_STATE');
+      }
+
+      const policy = await prisma.attendancePolicy.findFirst({
+        where: {
+          OR: [{ departmentId: session.subject.departmentId }, { departmentId: null }],
+        },
+        orderBy: { departmentId: 'desc' },
+      });
+
+      const now = new Date();
+      const finalWindowMinutes = policy?.finalWindowMinutes ?? 10;
+      const validitySeconds = policy?.codeValiditySeconds ?? 90;
+      const opensAt =
+        session.verificationOpensAt ??
+        new Date(session.scheduledEnd.getTime() - finalWindowMinutes * 60 * 1000);
+
+      if (policy?.enforceFinalWindow && !body.overrideFinalWindow && now < opensAt) {
+        const minsLeft = Math.ceil((opensAt.getTime() - now.getTime()) / 60000);
+        throw new AppError(
+          400,
+          `Verification opens during the final ${finalWindowMinutes} minutes of class (${minsLeft} min remaining).`,
+          'OUTSIDE_FINAL_WINDOW'
+        );
+      }
+
+      const rawCode = generateDynamicCode(6);
+      const codeHash = hashAttendanceCode(rawCode, session.id);
+      const expiresAt = new Date(now.getTime() + validitySeconds * 1000);
+      const facultyId = session.facultyId;
+
+      const createdCode = await prisma.$transaction(async (tx) => {
+        await tx.attendanceCode.updateMany({
+          where: { sessionId: session.id, isActive: true },
+          data: { isActive: false, revokedAt: now },
+        });
+
+        await tx.classSession.update({
+          where: { id: session.id },
+          data: {
+            status: SessionStatus.VERIFICATION_OPEN,
+            startedAt: session.startedAt ?? now,
+          },
+        });
+
+        return tx.attendanceCode.create({
+          data: {
+            sessionId: session.id,
+            facultyId,
+            codeHash,
+            issuedAt: now,
+            expiresAt,
+            isActive: true,
+          },
+        });
+      });
+
+      // Notify enrolled students that code window is open (NEVER include the code!)
+      const enrollments = await prisma.enrollment.findMany({
+        where: { subjectId: session.subjectId, isActive: true, student: { sectionId: session.sectionId } },
+        select: { student: { select: { userId: true } } },
+      });
+
+      await notifyMultipleUsers(
+        enrollments.map((e) => e.student.userId),
+        {
+          category: 'CODE_AVAILABLE',
+          title: `Attendance Open: ${session.subject.code}`,
+          message: `Faculty opened the ${validitySeconds}-second attendance verification window for ${session.subject.name}.`,
+          metadata: { sessionId: session.id, expiresAt: expiresAt.toISOString() },
+        }
+      );
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'ATTENDANCE_CODE_GENERATED',
+        entityType: 'AttendanceCode',
+        entityId: createdCode.id,
+        ipAddress: req.ip,
+        details: { sessionId: session.id, expiresAt: expiresAt.toISOString() }, // NEVER log rawCode!
+        terminalLevel: 'INFO',
+        terminalMessage: `6-char dynamic token generated for ${session.subject.code} (TTL ${validitySeconds}s)`,
+      });
+
+      emitSessionEvent(session.id, 'session:code_rotated', {
+        sessionId: session.id,
+        codeId: createdCode.id,
+        issuedAt: createdCode.issuedAt,
+        expiresAt: createdCode.expiresAt,
+        validitySeconds,
+      });
+
+      res.json({
+        success: true,
+        data: {
+          codeId: createdCode.id,
+          sessionId: session.id,
+          code: rawCode, // Only returned in response to generating Faculty/Admin
+          issuedAt: createdCode.issuedAt,
+          expiresAt: createdCode.expiresAt,
+          validitySeconds,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const entryScanSchema = z.object({
+  studentId: z.string().optional(),
+  usn: z.string().optional(),
+  barcodeToken: z.string().optional(),
+  method: z.nativeEnum(VerificationMethod).default(VerificationMethod.BARCODE_SCAN),
+  wifiSsid: z.string().optional(),
+  bleRssi: z.number().optional(),
+});
+
+/**
+ * POST /api/sessions/:id/entry-scan
+ * Supporting physical presence evidence (College ID barcode, Classroom QR, Campus Wi-Fi, BLE beacon).
+ */
+router.post('/:id/entry-scan', requireAuth, async (req, res, next) => {
+  try {
+    const body = entryScanSchema.parse(req.body);
+    const session = await prisma.classSession.findUnique({ where: { id: String(req.params.id) } });
+    if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+    let targetStudentId = req.user!.studentId;
+    if (req.user!.role === RoleName.FACULTY || req.user!.role === RoleName.ADMIN) {
+      if (body.studentId) {
+        targetStudentId = body.studentId;
+      } else if (body.usn || body.barcodeToken) {
+        const st = await prisma.student.findFirst({
+          where: {
+            OR: [
+              ...(body.usn ? [{ usn: body.usn.toUpperCase() }] : []),
+              ...(body.barcodeToken ? [{ barcodeToken: body.barcodeToken }] : []),
+            ],
+          },
+        });
+        targetStudentId = st?.id ?? null;
+      }
+    }
+
+    if (!targetStudentId) {
+      throw new AppError(400, 'Target student could not be resolved', 'STUDENT_NOT_FOUND');
+    }
+
+    const entryLog = await prisma.attendanceEntryLog.create({
+      data: {
+        sessionId: session.id,
+        studentId: targetStudentId,
+        method: body.method,
+        ipAddress: req.ip ?? null,
+        wifiSsid: body.wifiSsid ?? null,
+        bleRssi: body.bleRssi ?? null,
+        evidenceData: {
+          barcodeToken: body.barcodeToken ?? null,
+          recordedByRole: req.user!.role,
+        },
+      },
+    });
+
+    await prisma.verificationLog.create({
+      data: {
+        sessionId: session.id,
+        studentId: targetStudentId,
+        method: body.method,
+        outcome: 'RECORDED',
+        ipAddress: req.ip ?? null,
+        details: { wifiSsid: body.wifiSsid, bleRssi: body.bleRssi },
+      },
+    });
+
+    emitSessionEvent(session.id, 'session:entry_logged', {
+      sessionId: session.id,
+      studentId: targetStudentId,
+      method: body.method,
+    });
+
+    res.status(201).json({ success: true, data: entryLog });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const submitCodeSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .length(6, 'Attendance code must be exactly 6 characters')
+    .regex(/^[A-Za-z0-9]{6}$/, 'Only A-Z and 0-9 are allowed'),
+  deviceFingerprint: z.string().min(4).max(128).default('web-default-device'),
+  wifiSsid: z.string().optional(),
+  bleBeaconId: z.string().optional(),
+});
+
+/**
+ * POST /api/sessions/:id/submit-code
+ * Student submits the 6-character code within 90s.
+ * Creates a PENDING request ONLY (never auto-marks PRESENT).
+ */
+router.post(
+  '/:id/submit-code',
+  requireAuth,
+  requireRole(RoleName.STUDENT),
+  codeSubmitLimiter,
+  async (req, res, next) => {
+    try {
+      const body = submitCodeSchema.parse(req.body);
+      const studentId = req.user!.studentId;
+      if (!studentId) throw new AppError(403, 'Student profile missing', 'FORBIDDEN');
+
+      const student = await prisma.student.findUnique({
+        where: { id: studentId },
+        include: { user: true, devices: true },
+      });
+      if (!student) throw new AppError(404, 'Student not found', 'NOT_FOUND');
+
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true, section: true },
+      });
+      if (!session) throw new AppError(404, 'Class session not found', 'NOT_FOUND');
+
+      if (session.status !== SessionStatus.VERIFICATION_OPEN) {
+        throw new AppError(400, 'Attendance verification is not currently open for this session', 'WINDOW_CLOSED');
+      }
+
+      const enrolled = await prisma.enrollment.findUnique({
+        where: { studentId_subjectId: { studentId, subjectId: session.subjectId } },
+      });
+      if (!enrolled || !enrolled.isActive || student.sectionId !== session.sectionId) {
+        throw new AppError(403, 'You are not enrolled in this class section', 'NOT_ENROLLED');
+      }
+
+      // Duplicate submission protection
+      const existingReq = await prisma.attendanceRequest.findUnique({
+        where: { sessionId_studentId: { sessionId: session.id, studentId } },
+      });
+      if (existingReq) {
+        throw new AppError(
+          409,
+          `Attendance submission already recorded (${existingReq.status})`,
+          'DUPLICATE_SUBMISSION'
+        );
+      }
+
+      // Fetch latest code issued for session
+      const latestCode = await prisma.attendanceCode.findFirst({
+        where: { sessionId: session.id },
+        orderBy: { issuedAt: 'desc' },
+      });
+
+      if (!latestCode) {
+        throw new AppError(400, 'No attendance code has been generated for this session', 'NO_CODE');
+      }
+
+      const now = new Date();
+      if (!latestCode.isActive || now > latestCode.expiresAt) {
+        await prisma.verificationLog.create({
+          data: {
+            sessionId: session.id,
+            studentId,
+            method: VerificationMethod.DYNAMIC_CODE,
+            outcome: 'REJECTED_EXPIRED',
+            deviceFingerprint: body.deviceFingerprint,
+            ipAddress: req.ip ?? null,
+          },
+        });
+        throw new AppError(410, 'This attendance code has expired. Wait for faculty to regenerate.', 'CODE_EXPIRED');
+      }
+
+      const matches = verifyAttendanceCodeHash(body.code, session.id, latestCode.codeHash);
+      if (!matches) {
+        await prisma.verificationLog.create({
+          data: {
+            sessionId: session.id,
+            studentId,
+            method: VerificationMethod.DYNAMIC_CODE,
+            outcome: 'REJECTED_INVALID_CODE',
+            deviceFingerprint: body.deviceFingerprint,
+            ipAddress: req.ip ?? null,
+          },
+        });
+        throw new AppError(400, 'Invalid 6-character attendance code', 'INVALID_CODE');
+      }
+
+      // Anti-proxy context gathering
+      const policy = await prisma.attendancePolicy.findFirst({
+        where: { OR: [{ departmentId: session.subject.departmentId }, { departmentId: null }] },
+        orderBy: { departmentId: 'desc' },
+      });
+
+      const ipAddress = req.ip || '127.0.0.1';
+      const subnetPrefix = extractSubnetPrefix(ipAddress);
+      const allowedSubnets = (policy?.allowedWifiSubnets as string[] | null) ?? ['10.20.', '192.168.', '127.0.', '::1', 'localhost'];
+      const networkVerified =
+        allowedSubnets.some((prefix) => ipAddress.includes(prefix) || subnetPrefix.startsWith(prefix)) ||
+        (!!body.wifiSsid && body.wifiSsid === session.wifiSsidExpected);
+
+      // Device binding check
+      let activeDevice = student.devices.find(
+        (d) => d.deviceFingerprint === body.deviceFingerprint && d.status === DeviceStatus.ACTIVE
+      );
+      // Auto-register first device if student has zero devices yet
+      if (!activeDevice && student.devices.length === 0) {
+        activeDevice = await prisma.studentDevice.create({
+          data: {
+            studentId: student.id,
+            deviceFingerprint: body.deviceFingerprint,
+            deviceLabel: 'Registered Student Browser/Device',
+            platform: 'Web/Mobile',
+            status: DeviceStatus.ACTIVE,
+            isPrimary: true,
+            lastSeenIp: ipAddress,
+          },
+        });
+      }
+      const deviceVerified = Boolean(activeDevice);
+
+      const sharedDeviceAccounts = await prisma.studentDevice.count({
+        where: { deviceFingerprint: body.deviceFingerprint },
+      });
+      const sharedSessionRequests = await prisma.attendanceRequest.count({
+        where: { sessionId: session.id, deviceFingerprint: body.deviceFingerprint },
+      });
+      const sharedDeviceStudentCount = Math.max(sharedDeviceAccounts, sharedSessionRequests + 1);
+
+      const sameIpSubmissionsInSession = await prisma.attendanceRequest.count({
+        where: { sessionId: session.id, ipAddress },
+      });
+
+      const entryLogs = await prisma.attendanceEntryLog.findMany({
+        where: { sessionId: session.id, studentId },
+        orderBy: { recordedAt: 'desc' },
+      });
+      const hasEntryBarcode = entryLogs.length > 0;
+      const entryLogSubnetMismatch =
+        entryLogs.length > 0 &&
+        entryLogs[0].ipAddress !== null &&
+        extractSubnetPrefix(entryLogs[0].ipAddress) !== subnetPrefix;
+
+      const priorConfirmedIncidentsInSubject = await prisma.attendanceIncident.count({
+        where: {
+          studentId,
+          subjectId: session.subjectId,
+          status: IncidentStatus.CONFIRMED_PROXY,
+        },
+      });
+
+      const secondsSinceCodeIssued = (now.getTime() - latestCode.issuedAt.getTime()) / 1000;
+
+      const anomalyInput = {
+        sessionId: session.id,
+        studentId,
+        studentUsn: student.usn,
+        deviceFingerprint: body.deviceFingerprint,
+        ipAddress,
+        subnetPrefix,
+        secondsSinceCodeIssued,
+        hasEntryBarcode,
+        barcodeRequired: session.barcodeRequired,
+        networkVerified,
+        deviceVerified,
+        sharedDeviceStudentCount,
+        sameIpSubmissionsInSession: sameIpSubmissionsInSession + 1,
+        entryLogSubnetMismatch,
+        priorConfirmedIncidentsInSubject,
+      };
+
+      const evaluation = await evaluateSubmissionAnomaly(anomalyInput);
+
+      const createdRequest = await prisma.$transaction(async (tx) => {
+        await tx.attendanceCode.update({
+          where: { id: latestCode.id },
+          data: { usageCount: { increment: 1 } },
+        });
+
+        const reqRow = await tx.attendanceRequest.create({
+          data: {
+            sessionId: session.id,
+            studentId,
+            codeId: latestCode.id,
+            status: RequestStatus.PENDING,
+            submittedAt: now,
+            deviceFingerprint: body.deviceFingerprint,
+            deviceVerified,
+            entryBarcodeOk: hasEntryBarcode,
+            networkVerified,
+            ipAddress,
+            subnetPrefix,
+            riskScore: evaluation.riskScore,
+            riskReasons: evaluation.reasons,
+          },
+        });
+
+        await tx.verificationLog.create({
+          data: {
+            sessionId: session.id,
+            studentId,
+            method: VerificationMethod.DYNAMIC_CODE,
+            outcome: 'CODE_VERIFIED_PENDING_FACULTY',
+            deviceFingerprint: body.deviceFingerprint,
+            ipAddress,
+            details: { riskScore: evaluation.riskScore, mlSource: evaluation.mlSource },
+          },
+        });
+
+        return reqRow;
+      });
+
+      await persistProxyAlertIfFlagged(anomalyInput, evaluation);
+
+      await createNotification({
+        userId: student.userId,
+        category: 'SUBMISSION_PENDING',
+        title: `Code Verified — Awaiting Approval (${session.subject.code})`,
+        message: `Your attendance code for ${session.subject.name} was accepted. Waiting for faculty physical presence approval.`,
+        metadata: { sessionId: session.id, requestId: createdRequest.id },
+      });
+
+      emitSessionEvent(session.id, 'session:submission_new', {
+        sessionId: session.id,
+        studentId,
+        usn: student.usn,
+        fullName: student.user.fullName,
+        request: createdRequest,
+      });
+
+      emitTerminalLog({
+        level: evaluation.flagged ? 'WARN' : 'OK',
+        source: 'CODE_VERIFY',
+        message: `${student.usn} submitted valid token -> PENDING approval (risk ${(evaluation.riskScore * 100).toFixed(0)}%)`,
+      });
+
+      res.status(201).json({
+        success: true,
+        data: {
+          requestId: createdRequest.id,
+          status: createdRequest.status,
+          submittedAt: createdRequest.submittedAt,
+          subject: session.subject,
+          section: session.section,
+          message: 'Code accepted! Status is PENDING until faculty verifies classroom presence.',
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/sessions/:id/approval-center
+ * Complete Live Attendance Approval Center payload for Faculty / Dept Admin / Admin.
+ */
+router.get(
+  '/:id/approval-center',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (req, res, next) => {
+    try {
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: {
+          subject: true,
+          section: true,
+          faculty: { include: { user: { select: { fullName: true } } } },
+          codes: {
+            where: { isActive: true, expiresAt: { gt: new Date() } },
+            select: { id: true, issuedAt: true, expiresAt: true, usageCount: true },
+            take: 1,
+          },
+        },
+      });
+
+      if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+      const enrollments = await prisma.enrollment.findMany({
+        where: {
+          subjectId: session.subjectId,
+          isActive: true,
+          student: { sectionId: session.sectionId },
+        },
+        include: {
+          student: {
+            include: {
+              user: { select: { id: true, fullName: true, email: true } },
+              devices: { where: { status: DeviceStatus.ACTIVE } },
+            },
+          },
+        },
+        orderBy: { student: { usn: 'asc' } },
+      });
+
+      const [requests, records, entryLogs, proxyAlerts, priorIncidents] = await Promise.all([
+        prisma.attendanceRequest.findMany({ where: { sessionId: session.id } }),
+        prisma.attendanceRecord.findMany({ where: { sessionId: session.id } }),
+        prisma.attendanceEntryLog.findMany({ where: { sessionId: session.id } }),
+        prisma.proxyAlert.findMany({ where: { sessionId: session.id }, orderBy: { createdAt: 'desc' } }),
+        prisma.attendanceIncident.findMany({
+          where: {
+            subjectId: session.subjectId,
+            status: IncidentStatus.CONFIRMED_PROXY,
+            sessionId: { not: session.id },
+          },
+          orderBy: { createdAt: 'desc' },
+        }),
+      ]);
+
+      const reqMap = new Map(requests.map((r) => [r.studentId, r]));
+      const recMap = new Map(records.map((r) => [r.studentId, r]));
+      const entryMap = new Map<string, typeof entryLogs>();
+      for (const e of entryLogs) {
+        const arr = entryMap.get(e.studentId) ?? [];
+        arr.push(e);
+        entryMap.set(e.studentId, arr);
+      }
+      const alertMap = new Map<string, typeof proxyAlerts>();
+      for (const a of proxyAlerts) {
+        const arr = alertMap.get(a.studentId) ?? [];
+        arr.push(a);
+        alertMap.set(a.studentId, arr);
+      }
+      const priorMap = new Map<string, number>();
+      for (const inc of priorIncidents) {
+        priorMap.set(inc.studentId, (priorMap.get(inc.studentId) ?? 0) + 1);
+      }
+
+      const roster = enrollments.map((en) => {
+        const st = en.student;
+        const reqRow = reqMap.get(st.id) ?? null;
+        const recRow = recMap.get(st.id) ?? null;
+        const entries = entryMap.get(st.id) ?? [];
+        const alerts = alertMap.get(st.id) ?? [];
+        const priorConfirmedIncidents = priorMap.get(st.id) ?? 0;
+
+        let displayStatus: 'APPROVED' | 'REJECTED' | 'PENDING' | 'ABSENT' | 'NOT_SUBMITTED' = 'NOT_SUBMITTED';
+        if (recRow?.status === AttendanceStatus.PRESENT) displayStatus = 'APPROVED';
+        else if (reqRow?.status === RequestStatus.APPROVED) displayStatus = 'APPROVED';
+        else if (reqRow?.status === RequestStatus.REJECTED) displayStatus = 'REJECTED';
+        else if (reqRow?.status === RequestStatus.PENDING) displayStatus = 'PENDING';
+        else if (recRow?.status === AttendanceStatus.ABSENT) displayStatus = 'ABSENT';
+
+        return {
+          studentId: st.id,
+          usn: st.usn,
+          fullName: st.user.fullName,
+          email: st.user.email,
+          barcodeToken: st.barcodeToken,
+          registeredDevicesCount: st.devices.length,
+          submission: reqRow,
+          finalRecord: recRow,
+          entryLogs: entries,
+          alerts,
+          priorConfirmedIncidents,
+          requiresEnhancedVerification: priorConfirmedIncidents > 0,
+          displayStatus,
+        };
+      });
+
+      const stats = {
+        totalEnrolled: roster.length,
+        submitted: requests.length,
+        awaitingApproval: roster.filter((r) => r.displayStatus === 'PENDING').length,
+        approved: roster.filter((r) => r.displayStatus === 'APPROVED').length,
+        rejected: roster.filter((r) => r.displayStatus === 'REJECTED').length,
+        neverSubmitted: roster.filter((r) => !r.submission).length,
+        priorConfirmedIncidents: roster.filter((r) => r.priorConfirmedIncidents > 0).length,
+        openAlerts: proxyAlerts.filter((a) => !a.isResolved).length,
+      };
+
+      res.json({
+        success: true,
+        data: {
+          session: {
+            ...session,
+            activeCodeMeta: session.codes[0] ?? null,
+            codes: undefined,
+          },
+          stats,
+          roster,
+          proxyAlerts,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const singleReviewSchema = z.object({
+  studentId: z.string().min(1),
+  decision: z.enum(['APPROVE', 'REJECT']),
+  reason: z.string().optional(),
+  flagSuspectedProxy: z.boolean().optional().default(false),
+});
+
+router.post(
+  '/:id/review',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = singleReviewSchema.parse(req.body);
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true },
+      });
+      if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+      const facultyId = req.user!.facultyId ?? session.facultyId;
+      if (req.user!.role === RoleName.FACULTY && session.facultyId !== facultyId) {
+        throw new AppError(403, 'Not authorized for this class session', 'FORBIDDEN');
+      }
+
+      if (body.decision === 'REJECT' && (!body.reason || body.reason.trim().length < 3)) {
+        throw new AppError(400, 'Rejection reason is required', 'REASON_REQUIRED');
+      }
+
+      const student = await prisma.student.findUnique({
+        where: { id: body.studentId },
+        include: { user: true },
+      });
+      if (!student) throw new AppError(404, 'Student not found', 'NOT_FOUND');
+
+      const now = new Date();
+      await prisma.$transaction(async (tx) => {
+        const existingReq = await tx.attendanceRequest.findUnique({
+          where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } },
+        });
+
+        if (existingReq) {
+          await tx.attendanceRequest.update({
+            where: { id: existingReq.id },
+            data: {
+              status: body.decision === 'APPROVE' ? RequestStatus.APPROVED : RequestStatus.REJECTED,
+              reviewedByFacultyId: facultyId,
+              reviewedAt: now,
+              rejectionReason: body.decision === 'REJECT' ? body.reason : null,
+            },
+          });
+        }
+
+        await tx.attendanceRecord.upsert({
+          where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } },
+          update: {
+            status: body.decision === 'APPROVE' ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT,
+            finalizedByFacultyId: facultyId,
+            markedAt: now,
+            remarks: body.decision === 'REJECT' ? body.reason : 'Verified physically in class',
+          },
+          create: {
+            sessionId: session.id,
+            studentId: student.id,
+            status: body.decision === 'APPROVE' ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT,
+            finalizedByFacultyId: facultyId,
+            markedAt: now,
+            remarks: body.decision === 'REJECT' ? body.reason : 'Verified physically in class',
+          },
+        });
+
+        if (body.decision === 'REJECT') {
+          const incident = await createOrUpdateRejectionIncident({
+            tx,
+            sessionId: session.id,
+            studentId: student.id,
+            subjectId: session.subjectId,
+            facultyId,
+            reason: body.reason!,
+            evidenceSummary: {
+              rejectedFromRequest: Boolean(existingReq),
+              riskScore: existingReq?.riskScore ?? 0,
+              riskReasons: existingReq?.riskReasons ?? [],
+            },
+          });
+
+          if (body.flagSuspectedProxy) {
+            await tx.attendanceIncident.update({
+              where: { id: incident.id },
+              data: { status: IncidentStatus.SUSPECTED_PROXY },
+            });
+          }
+        }
+      });
+
+      await createNotification({
+        userId: student.userId,
+        category: body.decision === 'APPROVE' ? 'ATTENDANCE_APPROVED' : 'ATTENDANCE_REJECTED',
+        title:
+          body.decision === 'APPROVE'
+            ? `Attendance Approved: ${session.subject.code}`
+            : `Attendance Rejected: ${session.subject.code}`,
+        message:
+          body.decision === 'APPROVE'
+            ? `Your attendance for ${session.subject.name} has been approved (PRESENT).`
+            : `Your request for ${session.subject.name} was rejected: ${body.reason}. You may submit an appeal.`,
+        metadata: { sessionId: session.id, decision: body.decision },
+      });
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: body.decision === 'APPROVE' ? 'ATTENDANCE_APPROVED' : 'ATTENDANCE_REJECTED',
+        entityType: 'AttendanceRecord',
+        entityId: `${session.id}:${student.id}`,
+        ipAddress: req.ip,
+        terminalLevel: body.decision === 'APPROVE' ? 'OK' : 'WARN',
+        terminalMessage: `${student.usn} -> ${body.decision === 'APPROVE' ? 'PRESENT' : 'REJECTED'} (${session.subject.code})`,
+      });
+
+      emitSessionEvent(session.id, 'session:student_reviewed', {
+        sessionId: session.id,
+        studentId: student.id,
+        decision: body.decision,
+      });
+
+      res.json({ success: true, data: { studentId: student.id, decision: body.decision } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const bulkReviewSchema = z.object({
+  studentIds: z.array(z.string().min(1)).min(1),
+  decision: z.enum(['APPROVE', 'REJECT']),
+  reason: z.string().optional(),
+});
+
+router.post(
+  '/:id/bulk-review',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = bulkReviewSchema.parse(req.body);
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true },
+      });
+      if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+      const facultyId = req.user!.facultyId ?? session.facultyId;
+      if (body.decision === 'REJECT' && (!body.reason || body.reason.trim().length < 3)) {
+        throw new AppError(400, 'Bulk rejection requires a reason', 'REASON_REQUIRED');
+      }
+
+      const now = new Date();
+      await prisma.$transaction(async (tx) => {
+        for (const studentId of body.studentIds) {
+          await tx.attendanceRequest.updateMany({
+            where: { sessionId: session.id, studentId },
+            data: {
+              status: body.decision === 'APPROVE' ? RequestStatus.APPROVED : RequestStatus.REJECTED,
+              reviewedByFacultyId: facultyId,
+              reviewedAt: now,
+              rejectionReason: body.decision === 'REJECT' ? body.reason : null,
+            },
+          });
+
+          await tx.attendanceRecord.upsert({
+            where: { sessionId_studentId: { sessionId: session.id, studentId } },
+            update: {
+              status: body.decision === 'APPROVE' ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT,
+              finalizedByFacultyId: facultyId,
+              markedAt: now,
+              remarks: body.decision === 'REJECT' ? body.reason : 'Bulk approved by faculty',
+            },
+            create: {
+              sessionId: session.id,
+              studentId,
+              status: body.decision === 'APPROVE' ? AttendanceStatus.PRESENT : AttendanceStatus.ABSENT,
+              finalizedByFacultyId: facultyId,
+              markedAt: now,
+              remarks: body.decision === 'REJECT' ? body.reason : 'Bulk approved by faculty',
+            },
+          });
+
+          if (body.decision === 'REJECT') {
+            await createOrUpdateRejectionIncident({
+              tx,
+              sessionId: session.id,
+              studentId,
+              subjectId: session.subjectId,
+              facultyId,
+              reason: body.reason!,
+            });
+          }
+        }
+      });
+
+      const students = await prisma.student.findMany({
+        where: { id: { in: body.studentIds } },
+        select: { userId: true },
+      });
+
+      await notifyMultipleUsers(
+        students.map((s) => s.userId),
+        {
+          category: body.decision === 'APPROVE' ? 'ATTENDANCE_APPROVED' : 'ATTENDANCE_REJECTED',
+          title:
+            body.decision === 'APPROVE'
+              ? `Attendance Approved: ${session.subject.code}`
+              : `Attendance Rejected: ${session.subject.code}`,
+          message:
+            body.decision === 'APPROVE'
+              ? `Your attendance for ${session.subject.name} has been approved.`
+              : `Your attendance request was rejected: ${body.reason}.`,
+          metadata: { sessionId: session.id },
+        }
+      );
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: `BULK_${body.decision}`,
+        entityType: 'ClassSession',
+        entityId: session.id,
+        ipAddress: req.ip,
+        details: { count: body.studentIds.length },
+        terminalLevel: body.decision === 'APPROVE' ? 'OK' : 'WARN',
+        terminalMessage: `Bulk ${body.decision} applied to ${body.studentIds.length} students in ${session.subject.code}`,
+      });
+
+      emitSessionEvent(session.id, 'session:student_reviewed', {
+        sessionId: session.id,
+        bulk: true,
+        count: body.studentIds.length,
+        decision: body.decision,
+      });
+
+      res.json({ success: true, data: { updatedCount: body.studentIds.length } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const finalizeSchema = z.object({
+  excusedStudentIds: z.array(z.string()).optional().default([]),
+});
+
+/**
+ * POST /api/sessions/:id/finalize
+ * Marks non-submitters as ABSENT (or EXCUSED if authorized), closes active codes, sets session FINALIZED.
+ */
+router.post(
+  '/:id/finalize',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = finalizeSchema.parse(req.body ?? {});
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true, section: true },
+      });
+      if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+      const facultyId = req.user!.facultyId ?? session.facultyId;
+      const now = new Date();
+
+      const enrollments = await prisma.enrollment.findMany({
+        where: {
+          subjectId: session.subjectId,
+          isActive: true,
+          student: { sectionId: session.sectionId },
+        },
+        include: { student: { select: { id: true, userId: true } } },
+      });
+
+      const existingRecords = await prisma.attendanceRecord.findMany({
+        where: { sessionId: session.id },
+      });
+      const existingRecordStudentIds = new Set(existingRecords.map((r) => r.studentId));
+      const excusedSet = new Set(body.excusedStudentIds);
+
+      const pendingRequests = await prisma.attendanceRequest.findMany({
+        where: { sessionId: session.id, status: RequestStatus.PENDING },
+      });
+      if (pendingRequests.length > 0) {
+        throw new AppError(
+          400,
+          `${pendingRequests.length} student request(s) are still PENDING. Approve or reject them before finalizing.`,
+          'PENDING_REQUESTS_REMAIN'
+        );
+      }
+
+      const absentStudentUserIds: string[] = [];
+
+      await prisma.$transaction(async (tx) => {
+        await tx.attendanceCode.updateMany({
+          where: { sessionId: session.id, isActive: true },
+          data: { isActive: false, revokedAt: now },
+        });
+
+        for (const en of enrollments) {
+          if (!existingRecordStudentIds.has(en.studentId)) {
+            const isExcused = excusedSet.has(en.studentId);
+            await tx.attendanceRecord.create({
+              data: {
+                sessionId: session.id,
+                studentId: en.studentId,
+                status: isExcused ? AttendanceStatus.EXCUSED : AttendanceStatus.ABSENT,
+                finalizedByFacultyId: facultyId,
+                markedAt: now,
+                remarks: isExcused
+                  ? 'Authorized absence exception'
+                  : 'Did not submit attendance code before finalization',
+              },
+            });
+            if (!isExcused) absentStudentUserIds.push(en.student.userId);
+          }
+        }
+
+        await tx.classSession.update({
+          where: { id: session.id },
+          data: {
+            status: SessionStatus.FINALIZED,
+            finalizedAt: now,
+          },
+        });
+      });
+
+      await notifyMultipleUsers(absentStudentUserIds, {
+        category: 'SESSION_ABSENT',
+        title: `Marked Absent: ${session.subject.code}`,
+        message: `Session for ${session.subject.name} was finalized. No approved submission was recorded.`,
+        metadata: { sessionId: session.id },
+      });
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'SESSION_FINALIZED',
+        entityType: 'ClassSession',
+        entityId: session.id,
+        ipAddress: req.ip,
+        details: { markedAbsentCount: absentStudentUserIds.length },
+        terminalLevel: 'OK',
+        terminalMessage: `Session ${session.subject.code} (${session.section.name}) FINALIZED (${absentStudentUserIds.length} absent)`,
+      });
+
+      emitSessionEvent(session.id, 'session:finalized', { sessionId: session.id, finalizedAt: now });
+      res.json({ success: true, data: { sessionId: session.id, status: SessionStatus.FINALIZED } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/:id/export',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (req, res, next) => {
+    try {
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true, section: true },
+      });
+      if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
+
+      const records = await prisma.attendanceRecord.findMany({
+        where: { sessionId: session.id },
+        include: { student: { include: { user: true } } },
+        orderBy: { student: { usn: 'asc' } },
+      });
+
+      const lines = ['USN,Student Name,Subject Code,Section,Status,Marked At,Remarks'];
+      for (const rec of records) {
+        const remarks = (rec.remarks ?? '').replace(/"/g, '""');
+        lines.push(
+          `"${rec.student.usn}","${rec.student.user.fullName}","${session.subject.code}","${session.section.name}","${rec.status}","${rec.markedAt.toISOString()}","${remarks}"`
+        );
+      }
+
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="rymec-attendx-${session.subject.code}-${session.section.name}.csv"`
+      );
+      res.send(lines.join('\n'));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+export default router;

@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-[#F4F6FA] text-slate-900 dark:bg-[#060B18] dark:text-slate-100 font-sans transition-colors duration-300;
+  }
+}
+
+@layer components {
+  .liquid-glass {
+    @apply bg-white/75 dark:bg-slate-900/55 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 shadow-glass-light dark:shadow-glass;
+  }
+
+  .liquid-glass-elevated {
+    @apply bg-white/85 dark:bg-slate-900/70 backdrop-blur-2xl border border-slate-200 dark:border-white/15 shadow-glass-light dark:shadow-glass;
+  }
+
+  .clay-card {
+    @apply rounded-2xl bg-gradient-to-br from-white to-slate-100/90 dark:from-slate-800/80 dark:to-slate-900/90 border border-white/80 dark:border-white/10 shadow-clay-light dark:shadow-clay transition-transform duration-200;
+  }
+
+  .neu-input {
+    @apply rounded-xl bg-slate-100/90 dark:bg-slate-950/75 border border-slate-200/80 dark:border-slate-800 shadow-neu-light dark:shadow-neu px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all;
+  }
+
+  .neu-btn {
+    @apply rounded-xl font-semibold transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .terminal-panel {
+    @apply rounded-2xl bg-slate-950 text-slate-200 border border-cyan-500/25 font-mono text-xs shadow-lg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

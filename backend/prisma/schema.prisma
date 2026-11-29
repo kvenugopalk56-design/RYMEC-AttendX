@@ -1,0 +1,606 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleName {
+  ADMIN
+  FACULTY
+  STUDENT
+  DEPT_ADMIN
+}
+
+enum SessionStatus {
+  SCHEDULED
+  ACTIVE
+  VERIFICATION_OPEN
+  FINALIZED
+  CANCELLED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  EXCUSED
+}
+
+enum VerificationMethod {
+  DYNAMIC_CODE
+  BARCODE_SCAN
+  CLASSROOM_QR
+  CAMPUS_WIFI
+  BLE_BEACON
+  FACULTY_MANUAL
+}
+
+enum AlertSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IncidentStatus {
+  REJECTED_REQUEST
+  SUSPECTED_PROXY
+  CONFIRMED_PROXY
+  DISMISSED
+}
+
+enum EscalationLevel {
+  NONE
+  WARNING
+  DEPT_NOTIFICATION
+  ADMIN_REVIEW
+}
+
+enum AppealStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  DENIED
+}
+
+enum DeviceStatus {
+  ACTIVE
+  PENDING_REPLACEMENT
+  REVOKED
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        RoleName @unique
+  description String?
+  permissions Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  users User[]
+
+  @@map("roles")
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String   @unique
+  building  String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  users    User[]
+  students Student[]
+  faculty  Faculty[]
+  sections Section[]
+  subjects Subject[]
+  policies AttendancePolicy[]
+
+  @@map("departments")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  fullName     String    @map("full_name")
+  phone        String?
+  roleId       String    @map("role_id")
+  departmentId String?   @map("department_id")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  role       Role        @relation(fields: [roleId], references: [id])
+  department Department? @relation(fields: [departmentId], references: [id])
+
+  studentProfile    Student?
+  facultyProfile    Faculty?
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  reviewedAppeals   StudentAppeal[]     @relation("AppealReviewer")
+  resolvedAlerts    ProxyAlert[]        @relation("AlertResolver")
+  escalatedIncident AttendanceIncident[] @relation("IncidentReviewer")
+
+  @@index([roleId])
+  @@index([departmentId])
+  @@map("users")
+}
+
+model Semester {
+  id        String   @id @default(cuid())
+  number    Int
+  label     String   @unique
+  startDate DateTime @map("start_date")
+  endDate   DateTime @map("end_date")
+  isCurrent Boolean  @default(false) @map("is_current")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  sections   Section[]
+  subjects   Subject[]
+  timetables Timetable[]
+
+  @@map("semesters")
+}
+
+model Section {
+  id           String   @id @default(cuid())
+  name         String
+  departmentId String   @map("department_id")
+  semesterId   String   @map("semester_id")
+  roomDefault  String?  @map("room_default")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  department Department @relation(fields: [departmentId], references: [id])
+  semester   Semester   @relation(fields: [semesterId], references: [id])
+
+  students   Student[]
+  timetables Timetable[]
+  sessions   ClassSession[]
+
+  @@unique([name, departmentId, semesterId])
+  @@index([departmentId])
+  @@index([semesterId])
+  @@map("sections")
+}
+
+model Student {
+  id           String   @id @default(cuid())
+  userId       String   @unique @map("user_id")
+  usn          String   @unique
+  departmentId String   @map("department_id")
+  sectionId    String   @map("section_id")
+  batchYear    Int      @map("batch_year")
+  barcodeToken String?  @unique @map("barcode_token")
+  parentEmail  String?  @map("parent_email")
+  parentPhone  String?  @map("parent_phone")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department @relation(fields: [departmentId], references: [id])
+  section    Section    @relation(fields: [sectionId], references: [id])
+
+  enrollments        Enrollment[]
+  devices            StudentDevice[]
+  entryLogs          AttendanceEntryLog[]
+  attendanceRequests AttendanceRequest[]
+  attendanceRecords  AttendanceRecord[]
+  verificationLogs   VerificationLog[]
+  proxyAlerts        ProxyAlert[]
+  incidents          AttendanceIncident[]
+  appeals            StudentAppeal[]
+
+  @@index([departmentId])
+  @@index([sectionId])
+  @@map("students")
+}
+
+model Faculty {
+  id           String   @id @default(cuid())
+  userId       String   @unique @map("user_id")
+  employeeCode String   @unique @map("employee_code")
+  departmentId String   @map("department_id")
+  designation  String   @default("Assistant Professor")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department @relation(fields: [departmentId], references: [id])
+
+  subjects         Subject[]            @relation("SubjectPrimaryFaculty")
+  timetables       Timetable[]
+  sessions         ClassSession[]
+  codes            AttendanceCode[]
+  approvedRequests AttendanceRequest[]  @relation("RequestReviewer")
+  recordedAttend   AttendanceRecord[]   @relation("RecordFinalizer")
+  incidents        AttendanceIncident[] @relation("IncidentCreator")
+
+  @@index([departmentId])
+  @@map("faculty")
+}
+
+model Subject {
+  id               String   @id @default(cuid())
+  code             String   @unique
+  name             String
+  credits          Int      @default(4)
+  departmentId     String   @map("department_id")
+  semesterId       String   @map("semester_id")
+  primaryFacultyId String?  @map("primary_faculty_id")
+  minAttendancePct Float    @default(75.0) @map("min_attendance_pct")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  department     Department @relation(fields: [departmentId], references: [id])
+  semester       Semester   @relation(fields: [semesterId], references: [id])
+  primaryFaculty Faculty?   @relation("SubjectPrimaryFaculty", fields: [primaryFacultyId], references: [id])
+
+  enrollments Enrollment[]
+  timetables  Timetable[]
+  sessions    ClassSession[]
+  incidents   AttendanceIncident[]
+
+  @@index([departmentId])
+  @@index([semesterId])
+  @@map("subjects")
+}
+
+model Enrollment {
+  id        String   @id @default(cuid())
+  studentId String   @map("student_id")
+  subjectId String   @map("subject_id")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectId])
+  @@index([subjectId])
+  @@map("enrollments")
+}
+
+model Timetable {
+  id         String   @id @default(cuid())
+  subjectId  String   @map("subject_id")
+  facultyId  String   @map("faculty_id")
+  sectionId  String   @map("section_id")
+  semesterId String   @map("semester_id")
+  dayOfWeek  Int      @map("day_of_week") // 1=Mon .. 6=Sat
+  startTime  String   @map("start_time")  // "09:00"
+  endTime    String   @map("end_time")    // "10:00"
+  room       String
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  subject  Subject  @relation(fields: [subjectId], references: [id])
+  faculty  Faculty  @relation(fields: [facultyId], references: [id])
+  section  Section  @relation(fields: [sectionId], references: [id])
+  semester Semester @relation(fields: [semesterId], references: [id])
+
+  sessions ClassSession[]
+
+  @@index([facultyId])
+  @@index([sectionId])
+  @@index([dayOfWeek])
+  @@map("timetables")
+}
+
+model ClassSession {
+  id                 String        @id @default(cuid())
+  timetableId        String?       @map("timetable_id")
+  subjectId          String        @map("subject_id")
+  facultyId          String        @map("faculty_id")
+  sectionId          String        @map("section_id")
+  sessionDate        DateTime      @map("session_date")
+  scheduledStart     DateTime      @map("scheduled_start")
+  scheduledEnd       DateTime      @map("scheduled_end")
+  verificationOpensAt DateTime?    @map("verification_opens_at")
+  startedAt          DateTime?     @map("started_at")
+  finalizedAt        DateTime?     @map("finalized_at")
+  room               String
+  topic              String?
+  status             SessionStatus @default(SCHEDULED)
+  barcodeRequired    Boolean       @default(false) @map("barcode_required")
+  wifiSsidExpected   String?       @map("wifi_ssid_expected")
+  bleBeaconId        String?       @map("ble_beacon_id")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  timetable Timetable? @relation(fields: [timetableId], references: [id])
+  subject   Subject    @relation(fields: [subjectId], references: [id])
+  faculty   Faculty    @relation(fields: [facultyId], references: [id])
+  section   Section    @relation(fields: [sectionId], references: [id])
+
+  codes            AttendanceCode[]
+  entryLogs        AttendanceEntryLog[]
+  requests         AttendanceRequest[]
+  records          AttendanceRecord[]
+  verificationLogs VerificationLog[]
+  proxyAlerts      ProxyAlert[]
+  incidents        AttendanceIncident[]
+
+  @@index([subjectId])
+  @@index([facultyId])
+  @@index([sectionId])
+  @@index([status])
+  @@index([sessionDate])
+  @@map("class_sessions")
+}
+
+model AttendanceCode {
+  id          String    @id @default(cuid())
+  sessionId   String    @map("session_id")
+  facultyId   String    @map("faculty_id")
+  codeHash    String    @map("code_hash")
+  issuedAt    DateTime  @default(now()) @map("issued_at")
+  expiresAt   DateTime  @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  isActive    Boolean   @default(true) @map("is_active")
+  usageCount  Int       @default(0) @map("usage_count")
+
+  session ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  faculty Faculty      @relation(fields: [facultyId], references: [id])
+
+  requests AttendanceRequest[]
+
+  @@index([sessionId, isActive])
+  @@index([expiresAt])
+  @@map("attendance_codes")
+}
+
+model StudentDevice {
+  id                 String       @id @default(cuid())
+  studentId          String       @map("student_id")
+  deviceFingerprint  String       @map("device_fingerprint")
+  deviceLabel        String       @map("device_label")
+  userAgent          String?      @map("user_agent")
+  platform           String?
+  status             DeviceStatus @default(ACTIVE)
+  isPrimary          Boolean      @default(true) @map("is_primary")
+  approvedByUserId   String?      @map("approved_by_user_id")
+  lastSeenIp         String?      @map("last_seen_ip")
+  lastSeenAt         DateTime     @default(now()) @map("last_seen_at")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, deviceFingerprint])
+  @@index([deviceFingerprint])
+  @@map("student_devices")
+}
+
+model AttendanceEntryLog {
+  id           String             @id @default(cuid())
+  sessionId    String             @map("session_id")
+  studentId    String             @map("student_id")
+  method       VerificationMethod
+  evidenceData Json?              @map("evidence_data")
+  ipAddress    String?            @map("ip_address")
+  wifiSsid     String?            @map("wifi_ssid")
+  bleRssi      Int?               @map("ble_rssi")
+  recordedAt   DateTime           @default(now()) @map("recorded_at")
+
+  session ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, studentId])
+  @@map("attendance_entry_logs")
+}
+
+model AttendanceRequest {
+  id                 String        @id @default(cuid())
+  sessionId          String        @map("session_id")
+  studentId          String        @map("student_id")
+  codeId             String        @map("code_id")
+  status             RequestStatus @default(PENDING)
+  submittedAt        DateTime      @default(now()) @map("submitted_at")
+  deviceFingerprint  String        @map("device_fingerprint")
+  deviceVerified     Boolean       @default(false) @map("device_verified")
+  entryBarcodeOk     Boolean       @default(false) @map("entry_barcode_ok")
+  networkVerified    Boolean       @default(false) @map("network_verified")
+  ipAddress          String?       @map("ip_address")
+  subnetPrefix       String?       @map("subnet_prefix")
+  riskScore          Float         @default(0.0) @map("risk_score")
+  riskReasons        Json?         @map("risk_reasons")
+  reviewedByFacultyId String?      @map("reviewed_by_faculty_id")
+  reviewedAt         DateTime?     @map("reviewed_at")
+  rejectionReason    String?       @map("rejection_reason")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  session           ClassSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student           Student        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  code              AttendanceCode @relation(fields: [codeId], references: [id])
+  reviewedByFaculty Faculty?       @relation("RequestReviewer", fields: [reviewedByFacultyId], references: [id])
+
+  @@unique([sessionId, studentId])
+  @@index([sessionId, status])
+  @@index([studentId])
+  @@map("attendance_requests")
+}
+
+model AttendanceRecord {
+  id                  String           @id @default(cuid())
+  sessionId           String           @map("session_id")
+  studentId           String           @map("student_id")
+  status              AttendanceStatus
+  markedAt            DateTime         @default(now()) @map("marked_at")
+  finalizedByFacultyId String?         @map("finalized_by_faculty_id")
+  remarks             String?
+  updatedAt           DateTime         @updatedAt @map("updated_at")
+
+  session            ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student            Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  finalizedByFaculty Faculty?     @relation("RecordFinalizer", fields: [finalizedByFacultyId], references: [id])
+
+  @@unique([sessionId, studentId])
+  @@index([studentId, status])
+  @@map("attendance_records")
+}
+
+model VerificationLog {
+  id                String             @id @default(cuid())
+  sessionId         String             @map("session_id")
+  studentId         String             @map("student_id")
+  method            VerificationMethod
+  outcome           String
+  deviceFingerprint String?            @map("device_fingerprint")
+  ipAddress         String?            @map("ip_address")
+  details           Json?
+  createdAt         DateTime           @default(now()) @map("created_at")
+
+  session ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([studentId])
+  @@map("verification_logs")
+}
+
+model ProxyAlert {
+  id               String        @id @default(cuid())
+  sessionId        String        @map("session_id")
+  studentId        String        @map("student_id")
+  alertType        String        @map("alert_type")
+  severity         AlertSeverity @default(MEDIUM)
+  confidenceScore  Float         @default(0.5) @map("confidence_score")
+  title            String
+  explanation      String
+  evidence         Json?
+  mlSource         String        @default("RULES_ENGINE") @map("ml_source")
+  isResolved       Boolean       @default(false) @map("is_resolved")
+  resolvedByUserId String?       @map("resolved_by_user_id")
+  resolvedAt       DateTime?     @map("resolved_at")
+  resolutionNotes  String?       @map("resolution_notes")
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  session        ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student        Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  resolvedByUser User?        @relation("AlertResolver", fields: [resolvedByUserId], references: [id])
+
+  @@index([sessionId])
+  @@index([studentId])
+  @@index([isResolved, severity])
+  @@map("proxy_alerts")
+}
+
+model AttendanceIncident {
+  id                 String          @id @default(cuid())
+  sessionId          String          @map("session_id")
+  studentId          String          @map("student_id")
+  subjectId          String          @map("subject_id")
+  createdByFacultyId String          @map("created_by_faculty_id")
+  status             IncidentStatus  @default(REJECTED_REQUEST)
+  escalationLevel    EscalationLevel @default(NONE) @map("escalation_level")
+  reason             String
+  evidenceSummary    Json?           @map("evidence_summary")
+  facultyNotes       String?         @map("faculty_notes")
+  deptAdminNotes     String?         @map("dept_admin_notes")
+  reviewedByUserId   String?         @map("reviewed_by_user_id")
+  confirmedAt        DateTime?       @map("confirmed_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+
+  session          ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student          Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject          Subject      @relation(fields: [subjectId], references: [id])
+  createdByFaculty Faculty      @relation("IncidentCreator", fields: [createdByFacultyId], references: [id])
+  reviewedByUser   User?        @relation("IncidentReviewer", fields: [reviewedByUserId], references: [id])
+
+  appeals StudentAppeal[]
+
+  @@index([studentId, subjectId, status])
+  @@index([status])
+  @@map("attendance_incidents")
+}
+
+model StudentAppeal {
+  id               String       @id @default(cuid())
+  incidentId       String       @map("incident_id")
+  studentId        String       @map("student_id")
+  statement        String
+  supportingNote   String?      @map("supporting_note")
+  status           AppealStatus @default(PENDING)
+  reviewedByUserId String?      @map("reviewed_by_user_id")
+  decisionNotes    String?      @map("decision_notes")
+  reviewedAt       DateTime?    @map("reviewed_at")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  incident       AttendanceIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  student        Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  reviewedByUser User?              @relation("AppealReviewer", fields: [reviewedByUserId], references: [id])
+
+  @@index([studentId])
+  @@index([status])
+  @@map("student_appeals")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  category  String
+  title     String
+  message   String
+  metadata  Json?
+  isRead    Boolean   @default(false) @map("is_read")
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?  @map("user_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  ipAddress  String?  @map("ip_address")
+  details    Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([action])
+  @@index([entityType])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model AttendancePolicy {
+  id                          String   @id @default(cuid())
+  departmentId                String?  @unique @map("department_id")
+  minAttendancePct            Float    @default(75.0) @map("min_attendance_pct")
+  codeValiditySeconds         Int      @default(90) @map("code_validity_seconds")
+  finalWindowMinutes          Int      @default(10) @map("final_window_minutes")
+  enforceFinalWindow          Boolean  @default(true) @map("enforce_final_window")
+  maxDevicesPerStudent        Int      @default(1) @map("max_devices_per_student")
+  requireDeviceApproval       Boolean  @default(true) @map("require_device_approval")
+  escalateAfterConfirmedCount Int      @default(2) @map("escalate_after_confirmed_count")
+  autoEmailParentOnWarning    Boolean  @default(false) @map("auto_email_parent_on_warning")
+  allowedWifiSubnets          Json?    @map("allowed_wifi_subnets")
+  updatedAt                   DateTime @updatedAt @map("updated_at")
+  createdAt                   DateTime @default(now()) @map("created_at")
+
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@map("attendance_policies")
+}

@@ -1,0 +1,756 @@
+import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import { AttendanceStatus, DeviceStatus, IncidentStatus, RoleName } from '@prisma/client';
+import { prisma } from '../lib/prisma';
+import { env } from '../config/env';
+import { AppError, requireAuth, requireRole } from '../middleware/auth';
+import { logAudit } from '../services/auditService';
+
+const router = Router();
+
+/**
+ * GET /api/admin/overview
+ * Rich institution / department analytics + explainable AI insights (FastAPI ML or rules fallback).
+ */
+router.get(
+  '/overview',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN, RoleName.FACULTY),
+  async (req, res, next) => {
+    try {
+      const { role, departmentId } = req.user!;
+      const deptFilter = role === RoleName.DEPT_ADMIN && departmentId ? { departmentId } : {};
+
+      const [
+        totalStudents,
+        totalFaculty,
+        departments,
+        activeSessions,
+        allRecords,
+        subjects,
+        confirmedIncidents,
+        pendingAppeals,
+        openProxyAlerts,
+        studentsWithRecords,
+      ] = await Promise.all([
+        prisma.student.count({ where: deptFilter }),
+        prisma.faculty.count({ where: deptFilter }),
+        prisma.department.findMany({ include: { _count: { select: { students: true, faculty: true, subjects: true } } } }),
+        prisma.classSession.count({
+          where: {
+            status: { in: ['ACTIVE', 'VERIFICATION_OPEN'] },
+            ...(role === RoleName.DEPT_ADMIN && departmentId ? { subject: { departmentId } } : {}),
+          },
+        }),
+        prisma.attendanceRecord.findMany({
+          include: {
+            session: {
+              include: {
+                subject: { select: { id: true, code: true, name: true, departmentId: true } },
+              },
+            },
+          },
+        }),
+        prisma.subject.findMany({
+          where: deptFilter,
+          include: { department: { select: { code: true } } },
+        }),
+        prisma.attendanceIncident.count({
+          where: {
+            status: IncidentStatus.CONFIRMED_PROXY,
+            ...(role === RoleName.DEPT_ADMIN && departmentId ? { subject: { departmentId } } : {}),
+          },
+        }),
+        prisma.studentAppeal.count({
+          where: {
+            status: { in: ['PENDING', 'UNDER_REVIEW'] },
+            ...(role === RoleName.DEPT_ADMIN && departmentId
+              ? { incident: { subject: { departmentId } } }
+              : {}),
+          },
+        }),
+        prisma.proxyAlert.count({ where: { isResolved: false } }),
+        prisma.student.findMany({
+          where: deptFilter,
+          include: {
+            user: { select: { fullName: true, email: true } },
+            section: { select: { name: true } },
+            attendanceRecords: true,
+          },
+        }),
+      ]);
+
+      const scopedRecords =
+        role === RoleName.DEPT_ADMIN && departmentId
+          ? allRecords.filter((r) => r.session.subject.departmentId === departmentId)
+          : allRecords;
+
+      const presentTotal = scopedRecords.filter(
+        (r) => r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.EXCUSED
+      ).length;
+      const overallAttendancePct =
+        scopedRecords.length > 0
+          ? Number(((presentTotal / scopedRecords.length) * 100).toFixed(1))
+          : 100;
+
+      // Low attendance students (<75%)
+      const lowAttendanceStudents = studentsWithRecords
+        .map((s) => {
+          const total = s.attendanceRecords.length;
+          const present = s.attendanceRecords.filter(
+            (r) => r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.EXCUSED
+          ).length;
+          const pct = total > 0 ? Number(((present / total) * 100).toFixed(1)) : 100;
+          return {
+            studentId: s.id,
+            usn: s.usn,
+            fullName: s.user.fullName,
+            section: s.section.name,
+            total,
+            present,
+            percentage: pct,
+          };
+        })
+        .filter((s) => s.total > 0 && s.percentage < 75)
+        .sort((a, b) => a.percentage - b.percentage);
+
+      // Subject-wise analytics
+      const subjectAnalytics = subjects.map((subj) => {
+        const recs = scopedRecords.filter((r) => r.session.subjectId === subj.id);
+        const pres = recs.filter(
+          (r) => r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.EXCUSED
+        ).length;
+        const pct = recs.length > 0 ? Number(((pres / recs.length) * 100).toFixed(1)) : 0;
+        return {
+          subjectId: subj.id,
+          code: subj.code,
+          name: subj.name,
+          departmentCode: subj.department.code,
+          totalRecords: recs.length,
+          presentRecords: pres,
+          attendancePct: pct,
+          atRisk: recs.length > 0 && pct < subj.minAttendancePct,
+        };
+      });
+
+      // Department comparison
+      const departmentComparison = departments.map((d) => {
+        const recs = allRecords.filter((r) => r.session.subject.departmentId === d.id);
+        const pres = recs.filter(
+          (r) => r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.EXCUSED
+        ).length;
+        return {
+          code: d.code,
+          name: d.name,
+          students: d._count.students,
+          faculty: d._count.faculty,
+          subjects: d._count.subjects,
+          attendancePct: recs.length > 0 ? Number(((pres / recs.length) * 100).toFixed(1)) : 0,
+        };
+      });
+
+      // Daily attendance trend (sorted by sessionDate)
+      const trendMap = new Map<string, { present: number; absent: number }>();
+      for (const r of scopedRecords) {
+        const day = r.session.sessionDate.toISOString().slice(0, 10);
+        const cur = trendMap.get(day) ?? { present: 0, absent: 0 };
+        if (r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.EXCUSED) {
+          cur.present += 1;
+        } else {
+          cur.absent += 1;
+        }
+        trendMap.set(day, cur);
+      }
+      const attendanceTrend = [...trendMap.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, val]) => ({
+          date,
+          present: val.present,
+          absent: val.absent,
+          rate:
+            val.present + val.absent > 0
+              ? Number(((val.present / (val.present + val.absent)) * 100).toFixed(1))
+              : 0,
+        }));
+
+      // AI Insights (Python FastAPI ML service with automatic explainable fallback)
+      let aiInsights: {
+        source: string;
+        summary: string;
+        insights: Array<{ title: string; severity: string; explanation: string; metric: string }>;
+      } = {
+        source: 'RULES_ENGINE_FALLBACK',
+        summary: 'Automated rules engine active (Python ML service optional).',
+        insights: [],
+      };
+
+      const fallbackInsights = () => {
+        const items: Array<{ title: string; severity: string; explanation: string; metric: string }> = [];
+        if (lowAttendanceStudents.length > 0) {
+          items.push({
+            title: 'Early Low-Attendance Risk Warning',
+            severity: 'HIGH',
+            explanation: `${lowAttendanceStudents.length} student(s) currently fall below the 75% institutional threshold (lowest: ${lowAttendanceStudents[0].usn} at ${lowAttendanceStudents[0].percentage}%).`,
+            metric: `${lowAttendanceStudents.length} at-risk`,
+          });
+        }
+        const riskySubj = subjectAnalytics.find((s) => s.totalRecords > 0 && s.attendancePct < 80);
+        if (riskySubj) {
+          items.push({
+            title: `Subject Attendance Dip: ${riskySubj.code}`,
+            severity: 'MEDIUM',
+            explanation: `${riskySubj.name} averages ${riskySubj.attendancePct}% across ${riskySubj.totalRecords} logged records.`,
+            metric: `${riskySubj.attendancePct}%`,
+          });
+        }
+        if (confirmedIncidents > 0 || openProxyAlerts > 0) {
+          items.push({
+            title: 'Integrity Anomaly Pattern Monitoring',
+            severity: confirmedIncidents > 0 ? 'HIGH' : 'MEDIUM',
+            explanation: `${confirmedIncidents} confirmed proxy incident(s) and ${openProxyAlerts} unresolved submission alert(s) require faculty verification attention.`,
+            metric: `${confirmedIncidents + openProxyAlerts} flags`,
+          });
+        }
+        if (items.length === 0) {
+          items.push({
+            title: 'Healthy Campus Attendance Baseline',
+            severity: 'LOW',
+            explanation: 'All tracked sections maintain >=75% attendance with zero unresolved anomaly clusters.',
+            metric: `${overallAttendancePct}%`,
+          });
+        }
+        return {
+          source: 'RULES_ENGINE_FALLBACK',
+          summary: 'Explainable attendance trend & anomaly risk analysis.',
+          insights: items,
+        };
+      };
+
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1500);
+        const mlRes = await fetch(`${env.ML_SERVICE_URL}/analyze-trends`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            overall_pct: overallAttendancePct,
+            low_attendance_students: lowAttendanceStudents,
+            subject_analytics: subjectAnalytics,
+            trend: attendanceTrend,
+            confirmed_incidents: confirmedIncidents,
+            open_alerts: openProxyAlerts,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (mlRes.ok) {
+          const parsed = (await mlRes.json()) as typeof aiInsights;
+          aiInsights = parsed;
+        } else {
+          aiInsights = fallbackInsights();
+        }
+      } catch {
+        aiInsights = fallbackInsights();
+      }
+
+      res.json({
+        success: true,
+        data: {
+          kpis: {
+            totalStudents,
+            totalFaculty,
+            totalDepartments: departments.length,
+            activeSessions,
+            overallAttendancePct,
+            lowAttendanceCount: lowAttendanceStudents.length,
+            confirmedIncidents,
+            pendingAppeals,
+            openProxyAlerts,
+          },
+          lowAttendanceStudents,
+          subjectAnalytics,
+          departmentComparison,
+          attendanceTrend,
+          aiInsights,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/metadata',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN, RoleName.FACULTY),
+  async (_req, res, next) => {
+    try {
+      const [departments, semesters, sections, subjects, faculty, students, timetables, policies, pendingDevices] =
+        await Promise.all([
+          prisma.department.findMany({ orderBy: { code: 'asc' } }),
+          prisma.semester.findMany({ orderBy: { number: 'asc' } }),
+          prisma.section.findMany({ include: { department: true, semester: true }, orderBy: { name: 'asc' } }),
+          prisma.subject.findMany({
+            include: {
+              department: true,
+              semester: true,
+              primaryFaculty: { include: { user: { select: { fullName: true } } } },
+            },
+            orderBy: { code: 'asc' },
+          }),
+          prisma.faculty.findMany({
+            include: { user: { select: { id: true, fullName: true, email: true, isActive: true } }, department: true },
+            orderBy: { employeeCode: 'asc' },
+          }),
+          prisma.student.findMany({
+            include: {
+              user: { select: { id: true, fullName: true, email: true, isActive: true } },
+              department: true,
+              section: true,
+            },
+            orderBy: { usn: 'asc' },
+          }),
+          prisma.timetable.findMany({
+            include: {
+              subject: true,
+              section: true,
+              faculty: { include: { user: { select: { fullName: true } } } },
+            },
+            orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
+          }),
+          prisma.attendancePolicy.findMany({ include: { department: true } }),
+          prisma.studentDevice.findMany({
+            where: { status: DeviceStatus.PENDING_REPLACEMENT },
+            include: { student: { include: { user: { select: { fullName: true } } } } },
+          }),
+        ]);
+
+      res.json({
+        success: true,
+        data: {
+          departments,
+          semesters,
+          sections,
+          subjects,
+          faculty,
+          students,
+          timetables,
+          policies,
+          pendingDevices,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const createDeptSchema = z.object({
+  code: z.string().min(2).max(10).transform((s) => s.toUpperCase()),
+  name: z.string().min(3),
+  building: z.string().optional(),
+});
+
+router.post('/departments', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const body = createDeptSchema.parse(req.body);
+    const dept = await prisma.department.create({ data: body });
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'DEPARTMENT_CREATED',
+      entityType: 'Department',
+      entityId: dept.id,
+      ipAddress: req.ip,
+      terminalMessage: `Department ${dept.code} (${dept.name}) created`,
+    });
+    res.status(201).json({ success: true, data: dept });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createStudentSchema = z.object({
+  fullName: z.string().min(2),
+  email: z.string().email(),
+  password: z.string().min(6).default('AttendX@2026'),
+  usn: z.string().min(5).transform((s) => s.toUpperCase()),
+  departmentId: z.string().min(1),
+  sectionId: z.string().min(1),
+  batchYear: z.coerce.number().int().default(2024),
+  parentEmail: z.string().email().optional(),
+});
+
+router.post('/students', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const body = createStudentSchema.parse(req.body);
+    const studentRole = await prisma.role.findUniqueOrThrow({ where: { name: RoleName.STUDENT } });
+    const passwordHash = await bcrypt.hash(body.password, 10);
+
+    const created = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email: body.email.toLowerCase(),
+          passwordHash,
+          fullName: body.fullName,
+          roleId: studentRole.id,
+          departmentId: body.departmentId,
+        },
+      });
+
+      const student = await tx.student.create({
+        data: {
+          userId: user.id,
+          usn: body.usn,
+          departmentId: body.departmentId,
+          sectionId: body.sectionId,
+          batchYear: body.batchYear,
+          barcodeToken: `RYMEC-ID-${body.usn}`,
+          parentEmail: body.parentEmail ?? null,
+        },
+      });
+
+      // Auto-enroll in department's subjects
+      const subjects = await tx.subject.findMany({ where: { departmentId: body.departmentId } });
+      for (const subj of subjects) {
+        await tx.enrollment.create({ data: { studentId: student.id, subjectId: subj.id } });
+      }
+
+      return student;
+    });
+
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'STUDENT_CREATED',
+      entityType: 'Student',
+      entityId: created.id,
+      ipAddress: req.ip,
+      terminalMessage: `Student ${body.usn} (${body.fullName}) provisioned`,
+    });
+
+    res.status(201).json({ success: true, data: created });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createFacultySchema = z.object({
+  fullName: z.string().min(2),
+  email: z.string().email(),
+  password: z.string().min(6).default('AttendX@2026'),
+  employeeCode: z.string().min(3).transform((s) => s.toUpperCase()),
+  departmentId: z.string().min(1),
+  designation: z.string().default('Assistant Professor'),
+});
+
+router.post('/faculty', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const body = createFacultySchema.parse(req.body);
+    const facRole = await prisma.role.findUniqueOrThrow({ where: { name: RoleName.FACULTY } });
+    const passwordHash = await bcrypt.hash(body.password, 10);
+
+    const created = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email: body.email.toLowerCase(),
+          passwordHash,
+          fullName: body.fullName,
+          roleId: facRole.id,
+          departmentId: body.departmentId,
+        },
+      });
+      return tx.faculty.create({
+        data: {
+          userId: user.id,
+          employeeCode: body.employeeCode,
+          departmentId: body.departmentId,
+          designation: body.designation,
+        },
+      });
+    });
+
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'FACULTY_CREATED',
+      entityType: 'Faculty',
+      entityId: created.id,
+      ipAddress: req.ip,
+      terminalMessage: `Faculty ${body.employeeCode} (${body.fullName}) provisioned`,
+    });
+
+    res.status(201).json({ success: true, data: created });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createSubjectSchema = z.object({
+  code: z.string().min(3).transform((s) => s.toUpperCase()),
+  name: z.string().min(3),
+  credits: z.coerce.number().int().min(1).max(6).default(4),
+  departmentId: z.string().min(1),
+  semesterId: z.string().min(1),
+  primaryFacultyId: z.string().optional(),
+  minAttendancePct: z.coerce.number().min(50).max(95).default(75),
+});
+
+router.post('/subjects', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const body = createSubjectSchema.parse(req.body);
+    const subject = await prisma.subject.create({
+      data: {
+        code: body.code,
+        name: body.name,
+        credits: body.credits,
+        departmentId: body.departmentId,
+        semesterId: body.semesterId,
+        primaryFacultyId: body.primaryFacultyId ?? null,
+        minAttendancePct: body.minAttendancePct,
+      },
+    });
+
+    // Auto-enroll existing students of that department & semester
+    const students = await prisma.student.findMany({
+      where: { departmentId: body.departmentId, section: { semesterId: body.semesterId } },
+    });
+    if (students.length > 0) {
+      await prisma.enrollment.createMany({
+        data: students.map((s) => ({ studentId: s.id, subjectId: subject.id })),
+        skipDuplicates: true,
+      });
+    }
+
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'SUBJECT_CREATED',
+      entityType: 'Subject',
+      entityId: subject.id,
+      ipAddress: req.ip,
+      terminalMessage: `Subject ${subject.code} (${subject.name}) created`,
+    });
+
+    res.status(201).json({ success: true, data: subject });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createTimetableSchema = z.object({
+  subjectId: z.string().min(1),
+  facultyId: z.string().min(1),
+  sectionId: z.string().min(1),
+  semesterId: z.string().min(1),
+  dayOfWeek: z.coerce.number().int().min(1).max(6),
+  startTime: z.string().min(4),
+  endTime: z.string().min(4),
+  room: z.string().min(2),
+});
+
+router.post('/timetables', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const body = createTimetableSchema.parse(req.body);
+    const tt = await prisma.timetable.create({
+      data: body,
+      include: { subject: true, section: true },
+    });
+
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'TIMETABLE_CREATED',
+      entityType: 'Timetable',
+      entityId: tt.id,
+      ipAddress: req.ip,
+      terminalMessage: `Timetable slot added: ${tt.subject.code} for ${tt.section.name} (${tt.startTime}-${tt.endTime})`,
+    });
+
+    res.status(201).json({ success: true, data: tt });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/users/:id/toggle', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const userId = String(req.params.id);
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new AppError(404, 'User not found', 'NOT_FOUND');
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { isActive: !user.isActive },
+      select: { id: true, email: true, isActive: true },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch(
+  '/devices/:id/approve',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (req, res, next) => {
+    try {
+      const deviceId = String(req.params.id);
+      const device = await prisma.studentDevice.findUnique({ where: { id: deviceId } });
+      if (!device) throw new AppError(404, 'Device not found', 'NOT_FOUND');
+
+      await prisma.$transaction([
+        prisma.studentDevice.updateMany({
+          where: { studentId: device.studentId, id: { not: device.id } },
+          data: { status: DeviceStatus.REVOKED, isPrimary: false },
+        }),
+        prisma.studentDevice.update({
+          where: { id: device.id },
+          data: {
+            status: DeviceStatus.ACTIVE,
+            isPrimary: true,
+            approvedByUserId: req.user!.userId,
+          },
+        }),
+      ]);
+
+      res.json({ success: true });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const policySchema = z.object({
+  departmentId: z.string().nullable().optional(),
+  minAttendancePct: z.coerce.number().min(50).max(95),
+  codeValiditySeconds: z.coerce.number().int().min(30).max(300),
+  finalWindowMinutes: z.coerce.number().int().min(5).max(30),
+  enforceFinalWindow: z.boolean(),
+  maxDevicesPerStudent: z.coerce.number().int().min(1).max(5),
+  requireDeviceApproval: z.boolean(),
+  escalateAfterConfirmedCount: z.coerce.number().int().min(1).max(5),
+  autoEmailParentOnWarning: z.boolean().default(false),
+});
+
+router.put(
+  '/policies',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = policySchema.parse(req.body);
+      const deptId =
+        req.user!.role === RoleName.DEPT_ADMIN
+          ? req.user!.departmentId
+          : body.departmentId ?? null;
+
+      let policy;
+      if (deptId) {
+        policy = await prisma.attendancePolicy.upsert({
+          where: { departmentId: deptId },
+          update: {
+            minAttendancePct: body.minAttendancePct,
+            codeValiditySeconds: body.codeValiditySeconds,
+            finalWindowMinutes: body.finalWindowMinutes,
+            enforceFinalWindow: body.enforceFinalWindow,
+            maxDevicesPerStudent: body.maxDevicesPerStudent,
+            requireDeviceApproval: body.requireDeviceApproval,
+            escalateAfterConfirmedCount: body.escalateAfterConfirmedCount,
+            autoEmailParentOnWarning: body.autoEmailParentOnWarning,
+          },
+          create: {
+            departmentId: deptId,
+            minAttendancePct: body.minAttendancePct,
+            codeValiditySeconds: body.codeValiditySeconds,
+            finalWindowMinutes: body.finalWindowMinutes,
+            enforceFinalWindow: body.enforceFinalWindow,
+            maxDevicesPerStudent: body.maxDevicesPerStudent,
+            requireDeviceApproval: body.requireDeviceApproval,
+            escalateAfterConfirmedCount: body.escalateAfterConfirmedCount,
+            autoEmailParentOnWarning: body.autoEmailParentOnWarning,
+          },
+        });
+      } else {
+        const existingGlobal = await prisma.attendancePolicy.findFirst({ where: { departmentId: null } });
+        if (existingGlobal) {
+          policy = await prisma.attendancePolicy.update({
+            where: { id: existingGlobal.id },
+            data: body,
+          });
+        } else {
+          policy = await prisma.attendancePolicy.create({ data: { ...body, departmentId: null } });
+        }
+      }
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'POLICY_UPDATED',
+        entityType: 'AttendancePolicy',
+        entityId: policy.id,
+        ipAddress: req.ip,
+        terminalLevel: 'INFO',
+        terminalMessage: `Attendance policy updated (min ${body.minAttendancePct}%, TTL ${body.codeValiditySeconds}s)`,
+      });
+
+      res.json({ success: true, data: policy });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/audit-logs',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (_req, res, next) => {
+    try {
+      const logs = await prisma.auditLog.findMany({
+        include: { user: { select: { fullName: true, email: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
+      res.json({ success: true, data: logs });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  '/export-report',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (_req, res, next) => {
+    try {
+      const students = await prisma.student.findMany({
+        include: {
+          user: { select: { fullName: true, email: true } },
+          department: { select: { code: true } },
+          section: { select: { name: true } },
+          attendanceRecords: true,
+        },
+        orderBy: { usn: 'asc' },
+      });
+
+      const lines = ['USN,Name,Department,Section,Total Classes,Present,Absent,Percentage'];
+      for (const s of students) {
+        const total = s.attendanceRecords.length;
+        const present = s.attendanceRecords.filter(
+          (r) => r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.EXCUSED
+        ).length;
+        const absent = total - present;
+        const pct = total > 0 ? ((present / total) * 100).toFixed(1) : '100.0';
+        lines.push(
+          `"${s.usn}","${s.user.fullName}","${s.department.code}","${s.section.name}",${total},${present},${absent},${pct}%`
+        );
+      }
+
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="rymec-attendx-summary.csv"');
+      res.send(lines.join('\n'));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+export default router;

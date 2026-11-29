@@ -1,0 +1,61 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rymec_attendx_postgres
+    environment:
+      POSTGRES_USER: attendx
+      POSTGRES_PASSWORD: attendx_secret
+      POSTGRES_DB: rymec_attendx
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attendx -d rymec_attendx"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ml-service:
+    build: ./ml-service
+    container_name: rymec_attendx_ml
+    ports:
+      - "8000:8000"
+
+  backend:
+    image: node:22-alpine
+    container_name: rymec_attendx_backend
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      FRONTEND_URL: http://localhost:5173
+      DATABASE_URL: postgresql://attendx:attendx_secret@postgres:5432/rymec_attendx?schema=public
+      JWT_SECRET: rymec-attendx-super-secret-jwt-key-2026
+      CODE_HMAC_SECRET: rymec-attendx-code-hmac-secret-key-2026
+      ML_SERVICE_URL: http://ml-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ml-service:
+        condition: service_started
+    command: sh -c "npm install && npx prisma migrate deploy && npm run seed && npm run dev"
+
+  frontend:
+    image: node:22-alpine
+    container_name: rymec_attendx_frontend
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+
+volumes:
+  pg_data:
