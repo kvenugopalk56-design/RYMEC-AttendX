@@ -132,6 +132,44 @@ sequenceDiagram
 
 ---
 
+### Workflow 1B: Clean Student Self-Registration & Neon DB Provisioning
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Stu as New Student
+    participant UI as Registration Interface
+    participant API as Auth Service (Express)
+    participant SMTP as Gmail SMTP Server (Port 465)
+    participant Mailbox as rymec.ismart12@gmail.com
+    participant Neon as Neon PostgreSQL Database
+
+    Stu->>UI: Enter Details: Name, USN, Email ID, Branch, Sem, Section, Accommodation, Password
+    UI->>API: POST /api/auth/register { name, usn, email, branch, semester, section, accommodation, password }
+    API->>Neon: Verify USN & Email uniqueness
+    Neon-->>API: Uniqueness confirmed
+    API->>API: Generate 6-digit Registration OTP & registerToken
+    API->>SMTP: Dispatch OTP with student profile card (SSL 465)
+    SMTP->>Mailbox: Deliver registration verification code
+    API-->>UI: { require2FA: true, registerToken }
+    UI->>UI: Show 6-digit verification screen (with auto-focus & paste)
+    Stu->>Mailbox: Retrieve 6-digit verification code
+    Stu->>UI: Enter 6-digit code
+    UI->>API: POST /api/auth/verify-registration { registerToken, code }
+    API->>API: Validate OTP match & session validity
+    API->>Neon: 1. Hash password with bcrypt
+    API->>Neon: 2. Create User record (Role: STUDENT)
+    API->>Neon: 3. Upsert Department, Semester & Section
+    API->>Neon: 4. Create Student record (USN, Accommodation: Day Scholar/Hostel/PG)
+    API->>Neon: 5. Register initial StudentDevice fingerprint
+    API->>Neon: 6. Auto-enroll student into active Semester Subjects
+    API->>Neon: 7. Insert AuditLog ('USER_REGISTERED')
+    API-->>UI: { token: JWT, user: StudentProfile }
+    UI->>Stu: Redirect to Student Portal with live attendance dashboard
+```
+
+---
+
 ### Workflow 2: Dynamic 90-Second Cryptographic Attendance Code
 
 ```mermaid
