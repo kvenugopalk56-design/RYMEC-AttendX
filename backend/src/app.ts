@@ -17,7 +17,13 @@ export function createApp() {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.FRONTEND_URL,
+      origin: [
+        env.FRONTEND_URL,
+        'http://localhost:5173',
+        'https://rymec-attendx-frontend.vercel.app',
+        /\.vercel\.app$/,
+        /\.trycloudflare\.com$/,
+      ],
       credentials: true,
     })
   );
