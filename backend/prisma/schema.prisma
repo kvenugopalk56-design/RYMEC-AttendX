@@ -184,6 +184,7 @@ model Student {
   sectionId    String   @map("section_id")
   batchYear    Int      @map("batch_year")
   barcodeToken String?  @unique @map("barcode_token")
+  accommodation String? @default("Day Scholar") @map("accommodation")
   parentEmail  String?  @map("parent_email")
   parentPhone  String?  @map("parent_phone")
   createdAt    DateTime @default(now()) @map("created_at")

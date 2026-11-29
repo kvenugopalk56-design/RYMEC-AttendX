@@ -19,6 +19,24 @@ export interface LoginResponse {
   token?: string;
 }
 
+export interface RegisterStudentInput {
+  name: string;
+  usn: string;
+  email: string;
+  branch: string;
+  semester: number;
+  section: string;
+  accommodation: 'Day Scholar' | 'Hostel' | 'PG';
+  password: string;
+}
+
+export interface RegisterResponse {
+  require2FA: boolean;
+  registerToken: string;
+  email: string;
+  studentEmail: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
@@ -31,6 +49,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<LoginResponse>;
   verify2FA: (twoFactorToken: string, code: string) => Promise<AuthUser>;
   resend2FA: (twoFactorToken: string) => Promise<void>;
+  registerStudent: (input: RegisterStudentInput) => Promise<RegisterResponse>;
+  verifyRegistration: (registerToken: string, code: string) => Promise<AuthUser>;
   logout: () => void;
   refreshNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
@@ -180,6 +200,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const registerStudent = async (input: RegisterStudentInput): Promise<RegisterResponse> => {
+    const data = await apiRequest<RegisterResponse>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data;
+  };
+
+  const verifyRegistration = async (registerToken: string, code: string): Promise<AuthUser> => {
+    const data = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/verify-registration', {
+      method: 'POST',
+      body: JSON.stringify({ registerToken, code }),
+    });
+    setAuthToken(data.token);
+    setUser(data.user);
+    connectSocket(data.token);
+    await refreshNotifications();
+    pushToast({
+      title: `Registration Complete!`,
+      message: `Welcome to AttendX, ${data.user.fullName} (${data.user.role})`,
+      variant: 'success',
+    });
+    return data.user;
+  };
+
   const logout = () => {
     setAuthToken(null);
     setUser(null);
@@ -215,6 +260,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login,
         verify2FA,
         resend2FA,
+        registerStudent,
+        verifyRegistration,
         logout,
         refreshNotifications,
         markNotificationRead,

@@ -5,7 +5,7 @@ import rateLimit from 'express-rate-limit';
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
-import { DeviceStatus } from '@prisma/client';
+import { DeviceStatus, RoleName } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { AppError, requireAuth } from '../middleware/auth';
@@ -34,6 +34,24 @@ interface TwoFactorSession {
 
 const twoFactorStore = new Map<string, TwoFactorSession>();
 
+interface RegistrationSession {
+  data: {
+    name: string;
+    usn: string;
+    email: string;
+    branch: string;
+    semester: number;
+    section: string;
+    accommodation: string;
+    password: string;
+    deviceFingerprint?: string;
+  };
+  code: string;
+  expiresAt: number;
+}
+
+const registrationStore = new Map<string, RegistrationSession>();
+
 async function sendVerificationEmail(destinationEmail: string, userLoginEmail: string, code: string) {
   const recipients = Array.from(new Set(['rymec.ismart12@gmail.com', destinationEmail, userLoginEmail].filter(Boolean)));
   
@@ -59,6 +77,45 @@ async function sendVerificationEmail(destinationEmail: string, userLoginEmail: s
         <div style="text-align: center; margin-top: 28px;">
           <p style="color: #64748b; font-size: 11px; margin: 0;">Rao Bahadur Y. Mahabaleswarappa Engineering College (RYMEC), Ballari</p>
           <p style="color: #475569; font-size: 10px; margin-top: 4px;">Automated Security Delivery • Do Not Reply</p>
+        </div>
+      </div>
+    `,
+  });
+}
+
+async function sendRegistrationEmail(studentData: RegistrationSession['data'], code: string) {
+  const recipients = Array.from(new Set(['rymec.ismart12@gmail.com', studentData.email].filter(Boolean)));
+
+  await mailer.sendMail({
+    from: '"RYMEC AttendX Admissions" <rymec.ismart12@gmail.com>',
+    to: recipients.join(', '),
+    subject: `[RYMEC AttendX] Student Registration Verification Code: ${code}`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #0b1120; color: #f8fafc; padding: 36px; border-radius: 16px; max-width: 540px; margin: 0 auto; border: 1px solid #1e293b;">
+        <div style="text-align: center; margin-bottom: 24px;">
+          <h2 style="color: #38bdf8; margin: 0; font-size: 24px; letter-spacing: 1px; font-weight: 800;">RYMEC ATTENDX</h2>
+          <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">New Student Identity & Campus Registry</p>
+        </div>
+        <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid #334155; border-radius: 12px; padding: 24px;">
+          <h3 style="color: #38bdf8; margin-top: 0; font-size: 16px; border-bottom: 1px solid #334155; padding-bottom: 8px;">Registration Details Summary</h3>
+          <table style="width: 100%; font-size: 13px; color: #cbd5e1; margin-top: 12px; border-collapse: collapse;">
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Student Name:</td><td style="font-weight: 600; color: #f8fafc;">${studentData.name}</td></tr>
+            <tr><td style="padding: 6px 0; color: #94a3b8;">USN:</td><td style="font-weight: 600; color: #38bdf8; font-family: monospace;">${studentData.usn}</td></tr>
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Email:</td><td style="color: #f8fafc;">${studentData.email}</td></tr>
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Branch & Sem:</td><td style="color: #f8fafc;">${studentData.branch} • Semester ${studentData.semester} (Sec ${studentData.section})</td></tr>
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Accommodation:</td><td style="font-weight: 600; color: #a78bfa;">${studentData.accommodation}</td></tr>
+          </table>
+
+          <div style="text-align: center; margin-top: 20px; border-top: 1px dashed #334155; padding-top: 16px;">
+            <p style="color: #94a3b8; font-size: 12px; margin-bottom: 6px;">Your 6-Digit Email Verification Code:</p>
+            <div style="font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #38bdf8; padding: 14px; background: #020617; border-radius: 10px; margin: 10px 0; border: 1px dashed #0284c7; font-family: monospace;">
+              ${code}
+            </div>
+            <p style="color: #94a3b8; font-size: 11px; margin: 0;">Enter this code on the registration screen to complete database enrollment.</p>
+          </div>
+        </div>
+        <div style="text-align: center; margin-top: 24px;">
+          <p style="color: #64748b; font-size: 11px; margin: 0;">Rao Bahadur Y. Mahabaleswarappa Engineering College (RYMEC), Ballari</p>
         </div>
       </div>
     `,
@@ -126,7 +183,6 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       console.log(`✉️ 2FA Verification code sent to ${targetEmail} and ${user.email} (Code: ${otp})`);
     } catch (mailErr: any) {
       console.error('Failed to send 2FA email:', mailErr?.message || mailErr);
-      // We still allow the session to proceed; code is logged to server console
     }
 
     await logAudit({
@@ -266,6 +322,267 @@ router.post('/resend-2fa', async (req, res, next) => {
     res.json({
       success: true,
       data: { message: `New verification code sent to ${session.email}` },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// STUDENT REGISTRATION WITH 2-STEP EMAIL OTP
+// ==========================================
+
+const studentRegisterSchema = z.object({
+  name: z.string().min(2, 'Name must be at least 2 characters').max(100),
+  usn: z.string().min(5, 'USN is required').max(20),
+  email: z.string().email('Valid institutional or personal email required'),
+  branch: z.string().min(2, 'Branch is required'),
+  semester: z.coerce.number().min(1).max(8),
+  section: z.string().min(1, 'Section is required').max(10),
+  accommodation: z.enum(['Day Scholar', 'Hostel', 'PG']),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  deviceFingerprint: z.string().optional(),
+});
+
+router.post('/register', async (req, res, next) => {
+  try {
+    const body = studentRegisterSchema.parse(req.body);
+    const normalizedEmail = body.email.toLowerCase().trim();
+    const normalizedUsn = body.usn.toUpperCase().trim();
+
+    // Check if user already exists
+    const existingUser = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+    if (existingUser) {
+      throw new AppError(400, 'An account with this email already exists. Please sign in instead.', 'EMAIL_EXISTS');
+    }
+
+    const existingStudent = await prisma.student.findUnique({
+      where: { usn: normalizedUsn },
+    });
+    if (existingStudent) {
+      throw new AppError(400, 'A student profile with this USN already exists.', 'USN_EXISTS');
+    }
+
+    // Generate 6-digit OTP for registration verification
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const registerToken = crypto.randomUUID();
+    const targetEmail = 'rymec.ismart12@gmail.com';
+
+    registrationStore.set(registerToken, {
+      data: {
+        ...body,
+        email: normalizedEmail,
+        usn: normalizedUsn,
+      },
+      code: otp,
+      expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
+    });
+
+    try {
+      await sendRegistrationEmail(
+        { ...body, email: normalizedEmail, usn: normalizedUsn },
+        otp
+      );
+      console.log(`✉️ Student Registration OTP sent to ${targetEmail} and ${normalizedEmail} (Code: ${otp})`);
+    } catch (mailErr: any) {
+      console.error('Failed to send registration email:', mailErr?.message || mailErr);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        require2FA: true,
+        registerToken,
+        email: targetEmail,
+        studentEmail: normalizedEmail,
+        message: 'A 6-digit registration code was dispatched via Gmail SMTP.',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const verifyRegistrationSchema = z.object({
+  registerToken: z.string().min(10),
+  code: z.string().min(6).max(8),
+});
+
+router.post('/verify-registration', async (req, res, next) => {
+  try {
+    const { registerToken, code } = verifyRegistrationSchema.parse(req.body);
+    const session = registrationStore.get(registerToken);
+
+    if (!session) {
+      throw new AppError(400, 'Registration session expired. Please fill out the registration form again.', 'SESSION_EXPIRED');
+    }
+
+    if (Date.now() > session.expiresAt) {
+      registrationStore.delete(registerToken);
+      throw new AppError(400, 'Verification code has expired. Please register again.', 'CODE_EXPIRED');
+    }
+
+    if (session.code.trim() !== code.trim()) {
+      throw new AppError(400, 'Invalid verification code. Please check your email and try again.', 'INVALID_CODE');
+    }
+
+    // Code verified! Save the student into Neon PostgreSQL database
+    const { data } = session;
+    registrationStore.delete(registerToken);
+
+    // Hash password
+    const passwordHash = await bcrypt.hash(data.password, 10);
+
+    // Ensure role exists
+    const studentRole = await prisma.role.upsert({
+      where: { name: RoleName.STUDENT },
+      update: {},
+      create: { name: RoleName.STUDENT, description: 'Enrolled College Student' },
+    });
+
+    // Find or create Department
+    const deptCode = data.branch.toUpperCase().trim();
+    const dept = await prisma.department.upsert({
+      where: { code: deptCode },
+      update: {},
+      create: {
+        code: deptCode,
+        name: `${deptCode} Department`,
+        building: 'Academic Block',
+      },
+    });
+
+    // Find or create Semester
+    const sem = await prisma.semester.upsert({
+      where: { label: `Semester ${data.semester}` },
+      update: {},
+      create: {
+        number: data.semester,
+        label: `Semester ${data.semester}`,
+        startDate: new Date(new Date().getFullYear(), 0, 1),
+        endDate: new Date(new Date().getFullYear(), 5, 30),
+        isCurrent: true,
+      },
+    });
+
+    // Find or create Section
+    const sectionName = `${deptCode}-${data.semester}${data.section.toUpperCase().trim()}`;
+    const section = await prisma.section.upsert({
+      where: {
+        name_departmentId_semesterId: {
+          name: sectionName,
+          departmentId: dept.id,
+          semesterId: sem.id,
+        },
+      },
+      update: {},
+      create: {
+        name: sectionName,
+        departmentId: dept.id,
+        semesterId: sem.id,
+        roomDefault: 'AB-304',
+      },
+    });
+
+    // Create User record in Neon DB
+    const user = await prisma.user.create({
+      data: {
+        email: data.email,
+        passwordHash,
+        fullName: data.name,
+        roleId: studentRole.id,
+        departmentId: dept.id,
+        phone: '+91-98451' + data.usn.slice(-5),
+        lastLoginAt: new Date(),
+      },
+      include: {
+        role: true,
+        department: true,
+      },
+    });
+
+    // Create Student Profile in Neon DB
+    const student = await prisma.student.create({
+      data: {
+        userId: user.id,
+        usn: data.usn,
+        departmentId: dept.id,
+        sectionId: section.id,
+        batchYear: new Date().getFullYear(),
+        barcodeToken: `RYMEC-ID-${data.usn}`,
+        accommodation: data.accommodation,
+        parentEmail: `parent.${data.usn.toLowerCase()}@example.com`,
+      },
+      include: {
+        section: { include: { semester: true } },
+      },
+    });
+
+    // Register initial device
+    await prisma.studentDevice.create({
+      data: {
+        studentId: student.id,
+        deviceFingerprint: data.deviceFingerprint || `dev-${data.usn.toLowerCase()}`,
+        deviceLabel: `${data.name.split(' ')[0]}'s Smartphone`,
+        platform: 'Android / iOS Mobile',
+        status: DeviceStatus.ACTIVE,
+        isPrimary: true,
+        lastSeenIp: req.ip ?? '10.20.4.15',
+      },
+    });
+
+    // Auto-enroll in existing subjects for this department/semester
+    const existingSubjects = await prisma.subject.findMany({
+      where: { departmentId: dept.id, semesterId: sem.id },
+    });
+    if (existingSubjects.length > 0) {
+      await prisma.enrollment.createMany({
+        data: existingSubjects.map((s) => ({
+          studentId: student.id,
+          subjectId: s.id,
+          isActive: true,
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    // Sign JWT
+    const token = jwt.sign(
+      {
+        userId: user.id,
+        role: user.role.name,
+        departmentId: user.departmentId,
+        studentId: student.id,
+      },
+      env.JWT_SECRET,
+      { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
+    );
+
+    await logAudit({
+      userId: user.id,
+      action: 'USER_REGISTERED',
+      entityType: 'Student',
+      entityId: student.id,
+      ipAddress: req.ip,
+      terminalLevel: 'OK',
+      terminalMessage: `New student registered: ${data.name} (${data.usn}, ${data.accommodation})`,
+    });
+
+    res.status(201).json({
+      success: true,
+      data: {
+        token,
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          role: user.role.name,
+          department: user.department,
+          student,
+        },
+      },
     });
   } catch (err) {
     next(err);
