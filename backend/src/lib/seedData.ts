@@ -379,6 +379,9 @@ export async function runSeed(prisma: PrismaClient) {
         },
       });
 
+      const requestsData: any[] = [];
+      const recordsData: any[] = [];
+
       for (let sIdx = 0; sIdx < cse5aStudents.length; sIdx++) {
         const st = cse5aStudents[sIdx];
         const isAbsent =
@@ -387,37 +390,36 @@ export async function runSeed(prisma: PrismaClient) {
           (sIdx === 8 && idx % 4 === 1) ||
           (sIdx === 0 && idx === 1);
 
-        await prisma.attendanceRequest.create({
-          data: {
-            sessionId: session.id,
-            studentId: st.id,
-            codeId: code.id,
-            status: isAbsent ? RequestStatus.REJECTED : RequestStatus.APPROVED,
-            submittedAt: new Date(sEnd.getTime() - (4 * 60 - sIdx * 3) * 1000),
-            deviceFingerprint: st.device,
-            deviceVerified: true,
-            entryBarcodeOk: !isAbsent,
-            networkVerified: !isAbsent,
-            ipAddress: `10.20.4.${20 + sIdx}`,
-            subnetPrefix: '10.20.4',
-            riskScore: isAbsent ? 0.78 : 0.08,
-            riskReasons: isAbsent ? ['Missing classroom barcode scan', 'External subnet change detected'] : [],
-            reviewedByFacultyId: cfg.facultyId,
-            reviewedAt: sEnd,
-            rejectionReason: isAbsent ? 'Not physically present during headcount verification' : null,
-          },
+        requestsData.push({
+          sessionId: session.id,
+          studentId: st.id,
+          codeId: code.id,
+          status: isAbsent ? RequestStatus.REJECTED : RequestStatus.APPROVED,
+          submittedAt: new Date(sEnd.getTime() - (4 * 60 - sIdx * 3) * 1000),
+          deviceFingerprint: st.device,
+          deviceVerified: true,
+          entryBarcodeOk: !isAbsent,
+          networkVerified: !isAbsent,
+          ipAddress: `10.20.4.${20 + sIdx}`,
+          subnetPrefix: '10.20.4',
+          riskScore: isAbsent ? 0.78 : 0.08,
+          riskReasons: isAbsent ? ['Missing classroom barcode scan', 'External subnet change detected'] : [],
+          reviewedByFacultyId: cfg.facultyId,
+          reviewedAt: sEnd,
+          rejectionReason: isAbsent ? 'Not physically present during headcount verification' : null,
         });
 
-        await prisma.attendanceRecord.create({
-          data: {
-            sessionId: session.id,
-            studentId: st.id,
-            status: isAbsent ? AttendanceStatus.ABSENT : AttendanceStatus.PRESENT,
-            markedAt: sEnd,
-            finalizedByFacultyId: cfg.facultyId,
-          },
+        recordsData.push({
+          sessionId: session.id,
+          studentId: st.id,
+          status: isAbsent ? AttendanceStatus.ABSENT : AttendanceStatus.PRESENT,
+          markedAt: sEnd,
+          finalizedByFacultyId: cfg.facultyId,
         });
       }
+
+      await prisma.attendanceRequest.createMany({ data: requestsData });
+      await prisma.attendanceRecord.createMany({ data: recordsData });
     }
 
     const todayStart = new Date();
