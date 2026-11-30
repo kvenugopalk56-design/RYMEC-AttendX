@@ -110,9 +110,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const socket = io('/', {
       auth: { token },
       transports: ['websocket', 'polling'],
+      reconnectionAttempts: 3,
+      reconnectionDelay: 5000,
+      timeout: 10000,
     });
     socket.on('connect', () => setSocketConnected(true));
     socket.on('disconnect', () => setSocketConnected(false));
+    socket.on('connect_error', () => {
+      setSocketConnected(false);
+    });
     socket.on('notification:new', (notif: NotificationItem) => {
       setNotifications((prev) => [notif, ...prev]);
       setUnreadCount((c) => c + 1);

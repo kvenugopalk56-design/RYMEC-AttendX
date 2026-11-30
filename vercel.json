@@ -1,10 +1,12 @@
 {
-  "buildCommand": "cd frontend && npm install && npm run build",
-  "outputDirectory": "frontend/dist",
   "rewrites": [
     {
       "source": "/api/:match*",
-      "destination": "https://telecommunications-article-performed-expect.trycloudflare.com/api/:match*"
+      "destination": "https://luck-teenage-mason-ave.trycloudflare.com/api/:match*"
+    },
+    {
+      "source": "/socket.io/:match*",
+      "destination": "https://luck-teenage-mason-ave.trycloudflare.com/socket.io/:match*"
     },
     {
       "source": "/(.*)",

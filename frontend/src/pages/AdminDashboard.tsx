@@ -143,36 +143,40 @@ export function AdminDashboard() {
       setMetadata(meta);
       setAuditLogs(logs);
 
-      if (meta.departments[0] && !stForm.departmentId) {
+      if (meta.departments[0]) {
         const dId = meta.departments[0].id;
         const sId = meta.sections.find((s) => s.departmentId === dId)?.id ?? '';
-        setStForm((p) => ({ ...p, departmentId: dId, sectionId: sId }));
-        setFacForm((p) => ({ ...p, departmentId: dId }));
-        setSubjForm((p) => ({
-          ...p,
-          departmentId: dId,
-          semesterId: meta.semesters[0]?.id ?? '',
-          primaryFacultyId: meta.faculty[0]?.id ?? '',
-        }));
+        setStForm((p) => (p.departmentId ? p : { ...p, departmentId: dId, sectionId: sId }));
+        setFacForm((p) => (p.departmentId ? p : { ...p, departmentId: dId }));
+        setSubjForm((p) =>
+          p.departmentId
+            ? p
+            : {
+                ...p,
+                departmentId: dId,
+                semesterId: meta.semesters[0]?.id ?? '',
+                primaryFacultyId: meta.faculty[0]?.id ?? '',
+              }
+        );
       }
       if (meta.policies[0]) {
         const pol = meta.policies[0];
-        setPolicyForm({
-          minAttendancePct: pol.minAttendancePct,
-          codeValiditySeconds: pol.codeValiditySeconds,
-          finalWindowMinutes: pol.finalWindowMinutes,
-          enforceFinalWindow: pol.enforceFinalWindow,
-          maxDevicesPerStudent: pol.maxDevicesPerStudent,
-          requireDeviceApproval: pol.requireDeviceApproval,
-          escalateAfterConfirmedCount: pol.escalateAfterConfirmedCount,
-        });
+        setPolicyForm((p) => ({
+          minAttendancePct: pol.minAttendancePct ?? p.minAttendancePct,
+          codeValiditySeconds: pol.codeValiditySeconds ?? p.codeValiditySeconds,
+          finalWindowMinutes: pol.finalWindowMinutes ?? p.finalWindowMinutes,
+          enforceFinalWindow: pol.enforceFinalWindow ?? p.enforceFinalWindow,
+          maxDevicesPerStudent: pol.maxDevicesPerStudent ?? p.maxDevicesPerStudent,
+          requireDeviceApproval: pol.requireDeviceApproval ?? p.requireDeviceApproval,
+          escalateAfterConfirmedCount: pol.escalateAfterConfirmedCount ?? p.escalateAfterConfirmedCount,
+        }));
       }
     } catch {
       // silent
     } finally {
       setLoading(false);
     }
-  }, [stForm.departmentId]);
+  }, []);
 
   useEffect(() => {
     loadAll();

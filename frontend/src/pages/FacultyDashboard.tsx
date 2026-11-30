@@ -49,22 +49,20 @@ export function FacultyDashboard() {
       ]);
       setSessions(sessList);
       setMetadata(meta);
-      if (!newSubjId && meta.subjects[0]) setNewSubjId(meta.subjects[0].id);
-      if (!newSecId && meta.sections[0]) setNewSecId(meta.sections[0].id);
+      setNewSubjId((prev) => prev || meta.subjects[0]?.id || '');
+      setNewSecId((prev) => prev || meta.sections[0]?.id || '');
 
       const preferred =
         sessList.find((s) => s.status === 'VERIFICATION_OPEN' || s.status === 'ACTIVE') ??
         sessList.find((s) => s.status === 'SCHEDULED') ??
         sessList[0];
-      if (preferred && !selectedSessionId) {
-        setSelectedSessionId(preferred.id);
-      }
+      setSelectedSessionId((prev) => prev || preferred?.id || null);
     } catch {
       // silent
     } finally {
       setLoading(false);
     }
-  }, [selectedSessionId, newSubjId, newSecId]);
+  }, []);
 
   useEffect(() => {
     loadData();
