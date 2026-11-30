@@ -168,7 +168,68 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       throw new AppError(401, 'Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
-    // Generate 6-digit OTP for 2-Step Authentication
+    // Direct Login Bypass: Demo created faculty, teachers, admins, and institutional demo members
+    // do not require 2-step verification code — only direct account login
+    const isFacultyOrStaff =
+      user.role.name === 'FACULTY' ||
+      user.role.name === 'DEPT_ADMIN' ||
+      user.role.name === 'ADMIN' ||
+      Boolean(user.facultyProfile);
+
+    const isDemoMember =
+      user.email.endsWith('@rymec.edu.in') ||
+      user.email.endsWith('@rymec.in') ||
+      user.email.endsWith('@vvsangha.org');
+
+    const bypass2FA = isFacultyOrStaff || isDemoMember;
+
+    if (bypass2FA) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { lastLoginAt: new Date() },
+      });
+
+      const token = jwt.sign(
+        {
+          userId: user.id,
+          role: user.role.name,
+          departmentId: user.departmentId,
+        },
+        env.JWT_SECRET,
+        { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
+      );
+
+      await logAudit({
+        userId: user.id,
+        action: 'USER_LOGIN',
+        entityType: 'User',
+        entityId: user.id,
+        ipAddress: req.ip,
+        terminalLevel: 'OK',
+        terminalMessage: `Direct login (faculty/demo staff bypass). ${user.role.name} authenticated: ${user.email}`,
+      });
+
+      console.log(`⚡ Direct login successful (2FA bypassed for faculty/demo staff): ${user.email} [${user.role.name}]`);
+
+      return res.json({
+        success: true,
+        data: {
+          require2FA: false,
+          token,
+          user: {
+            id: user.id,
+            email: user.email,
+            fullName: user.fullName,
+            role: user.role.name,
+            department: user.department,
+            student: user.studentProfile,
+            faculty: user.facultyProfile,
+          },
+        },
+      });
+    }
+
+    // Generate 6-digit OTP for 2-Step Authentication (for newly registered students/personal inboxes)
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const twoFactorToken = crypto.randomUUID();
     const targetEmail = user.email.toLowerCase().trim();
