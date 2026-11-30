@@ -327,6 +327,8 @@ router.post(
         terminalMessage: `6-char dynamic token generated for ${session.subject.code} (TTL ${validitySeconds}s)`,
       });
 
+      invalidateApprovalCenterCache(session.id);
+
       emitSessionEvent(session.id, 'session:code_rotated', {
         sessionId: session.id,
         codeId: createdCode.id,
@@ -697,6 +699,12 @@ router.post(
   }
 );
 
+const approvalCenterCache = new Map<string, { data: any; time: number }>();
+
+export function invalidateApprovalCenterCache(sessionId: string) {
+  approvalCenterCache.delete(sessionId);
+}
+
 /**
  * GET /api/sessions/:id/approval-center
  * Complete Live Attendance Approval Center payload for Faculty / Dept Admin / Admin.
@@ -707,8 +715,14 @@ router.get(
   requireRole(RoleName.FACULTY, RoleName.ADMIN, RoleName.DEPT_ADMIN),
   async (req, res, next) => {
     try {
+      const sessionId = String(req.params.id);
+      const cached = approvalCenterCache.get(sessionId);
+      if (cached && Date.now() - cached.time < 3000) {
+        return res.json({ success: true, data: cached.data });
+      }
+
       const session = await prisma.classSession.findUnique({
-        where: { id: String(req.params.id) },
+        where: { id: sessionId },
         include: {
           subject: true,
           section: true,
@@ -816,18 +830,22 @@ router.get(
         openAlerts: proxyAlerts.filter((a) => !a.isResolved).length,
       };
 
+      const approvalData = {
+        session: {
+          ...session,
+          activeCodeMeta: session.codes[0] ?? null,
+          codes: undefined,
+        },
+        stats,
+        roster,
+        proxyAlerts,
+      };
+
+      approvalCenterCache.set(sessionId, { data: approvalData, time: Date.now() });
+
       res.json({
         success: true,
-        data: {
-          session: {
-            ...session,
-            activeCodeMeta: session.codes[0] ?? null,
-            codes: undefined,
-          },
-          stats,
-          roster,
-          proxyAlerts,
-        },
+        data: approvalData,
       });
     } catch (err) {
       next(err);
@@ -953,6 +971,8 @@ router.post(
         terminalLevel: body.decision === 'APPROVE' ? 'OK' : 'WARN',
         terminalMessage: `${student.usn} -> ${body.decision === 'APPROVE' ? 'PRESENT' : 'REJECTED'} (${session.subject.code})`,
       });
+
+      invalidateApprovalCenterCache(session.id);
 
       emitSessionEvent(session.id, 'session:student_reviewed', {
         sessionId: session.id,
