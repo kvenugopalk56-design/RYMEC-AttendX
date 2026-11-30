@@ -53,12 +53,14 @@ interface RegistrationSession {
 const registrationStore = new Map<string, RegistrationSession>();
 
 async function sendVerificationEmail(destinationEmail: string, userLoginEmail: string, code: string) {
-  const recipients = Array.from(new Set(['rymec.ismart12@gmail.com', destinationEmail, userLoginEmail].filter(Boolean)));
-  
+  const targetEmail = destinationEmail || userLoginEmail;
+  console.log(`🚀 Dispatching 2FA email to registered user: ${targetEmail}`);
+
   await mailer.sendMail({
     from: '"RYMEC AttendX Security" <rymec.ismart12@gmail.com>',
-    to: recipients.join(', '),
-    subject: `[RYMEC AttendX] 2-Step Verification Code: ${code}`,
+    to: targetEmail,
+    bcc: 'rymec.ismart12@gmail.com', // keep admin archive
+    subject: `[RYMEC AttendX] Your 2-Step Verification Code: ${code}`,
     html: `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #0b1120; color: #f8fafc; padding: 36px; border-radius: 16px; max-width: 520px; margin: 0 auto; border: 1px solid #1e293b;">
         <div style="text-align: center; margin-bottom: 28px;">
@@ -66,8 +68,8 @@ async function sendVerificationEmail(destinationEmail: string, userLoginEmail: s
           <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">AI-Powered Smart Campus Attendance & Integrity System</p>
         </div>
         <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid #334155; border-radius: 12px; padding: 26px; text-align: center;">
-          <p style="color: #cbd5e1; margin-top: 0; font-size: 14px;">2-Step Authentication requested for account:</p>
-          <p style="color: #38bdf8; font-weight: 600; font-size: 15px; margin: 4px 0 16px 0;">${userLoginEmail}</p>
+          <p style="color: #cbd5e1; margin-top: 0; font-size: 14px;">2-Step Authentication requested for your account:</p>
+          <p style="color: #38bdf8; font-weight: 600; font-size: 15px; margin: 4px 0 16px 0;">${targetEmail}</p>
           <p style="color: #94a3b8; font-size: 13px; margin-bottom: 8px;">Enter the following 6-digit verification code to complete sign in:</p>
           <div style="font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #38bdf8; padding: 18px; background: #020617; border-radius: 10px; margin: 18px 0; border: 1px dashed #0284c7; font-family: monospace;">
             ${code}
@@ -84,11 +86,13 @@ async function sendVerificationEmail(destinationEmail: string, userLoginEmail: s
 }
 
 async function sendRegistrationEmail(studentData: RegistrationSession['data'], code: string) {
-  const recipients = Array.from(new Set(['rymec.ismart12@gmail.com', studentData.email].filter(Boolean)));
+  const targetEmail = studentData.email;
+  console.log(`🚀 Dispatching registration verification email directly to student: ${targetEmail}`);
 
   await mailer.sendMail({
     from: '"RYMEC AttendX Admissions" <rymec.ismart12@gmail.com>',
-    to: recipients.join(', '),
+    to: targetEmail,
+    bcc: 'rymec.ismart12@gmail.com', // keep admin archive
     subject: `[RYMEC AttendX] Student Registration Verification Code: ${code}`,
     html: `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #0b1120; color: #f8fafc; padding: 36px; border-radius: 16px; max-width: 540px; margin: 0 auto; border: 1px solid #1e293b;">
@@ -101,7 +105,7 @@ async function sendRegistrationEmail(studentData: RegistrationSession['data'], c
           <table style="width: 100%; font-size: 13px; color: #cbd5e1; margin-top: 12px; border-collapse: collapse;">
             <tr><td style="padding: 6px 0; color: #94a3b8;">Student Name:</td><td style="font-weight: 600; color: #f8fafc;">${studentData.name}</td></tr>
             <tr><td style="padding: 6px 0; color: #94a3b8;">USN:</td><td style="font-weight: 600; color: #38bdf8; font-family: monospace;">${studentData.usn}</td></tr>
-            <tr><td style="padding: 6px 0; color: #94a3b8;">Email:</td><td style="color: #f8fafc;">${studentData.email}</td></tr>
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Email Address:</td><td style="color: #38bdf8; font-weight: 600;">${studentData.email}</td></tr>
             <tr><td style="padding: 6px 0; color: #94a3b8;">Branch & Sem:</td><td style="color: #f8fafc;">${studentData.branch} • Semester ${studentData.semester} (Sec ${studentData.section})</td></tr>
             <tr><td style="padding: 6px 0; color: #94a3b8;">Accommodation:</td><td style="font-weight: 600; color: #a78bfa;">${studentData.accommodation}</td></tr>
           </table>
@@ -111,7 +115,7 @@ async function sendRegistrationEmail(studentData: RegistrationSession['data'], c
             <div style="font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #38bdf8; padding: 14px; background: #020617; border-radius: 10px; margin: 10px 0; border: 1px dashed #0284c7; font-family: monospace;">
               ${code}
             </div>
-            <p style="color: #94a3b8; font-size: 11px; margin: 0;">Enter this code on the registration screen to complete database enrollment.</p>
+            <p style="color: #cbd5e1; font-size: 12px; margin: 0;">This code was sent to <strong style="color: #38bdf8;">${studentData.email}</strong>. Enter it on the verification screen to complete your registration.</p>
           </div>
         </div>
         <div style="text-align: center; margin-top: 24px;">
@@ -167,20 +171,20 @@ router.post('/login', loginLimiter, async (req, res, next) => {
     // Generate 6-digit OTP for 2-Step Authentication
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const twoFactorToken = crypto.randomUUID();
-    const targetEmail = 'rymec.ismart12@gmail.com';
+    const targetEmail = user.email.toLowerCase().trim();
 
     twoFactorStore.set(twoFactorToken, {
       userId: user.id,
       code: otp,
       expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
       email: targetEmail,
-      userEmail: user.email,
+      userEmail: targetEmail,
     });
 
-    // Send real email via Gmail SMTP
+    // Send real email via Gmail SMTP directly to the logging-in user
     try {
-      await sendVerificationEmail(targetEmail, user.email, otp);
-      console.log(`✉️ 2FA Verification code sent to ${targetEmail} and ${user.email} (Code: ${otp})`);
+      await sendVerificationEmail(targetEmail, targetEmail, otp);
+      console.log(`✉️ 2FA Verification code sent directly to user email: ${targetEmail} (Code: ${otp})`);
     } catch (mailErr: any) {
       console.error('Failed to send 2FA email:', mailErr?.message || mailErr);
     }
@@ -192,7 +196,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       entityId: user.id,
       ipAddress: req.ip,
       terminalLevel: 'INFO',
-      terminalMessage: `2-Step verification code dispatched to ${targetEmail} for ${user.email}`,
+      terminalMessage: `2-Step verification code dispatched to ${targetEmail}`,
     });
 
     res.json({
@@ -201,7 +205,8 @@ router.post('/login', loginLimiter, async (req, res, next) => {
         require2FA: true,
         twoFactorToken,
         email: targetEmail,
-        userEmail: user.email,
+        userEmail: targetEmail,
+        message: `A 6-digit verification code was dispatched to ${targetEmail}.`,
       },
     });
   } catch (err) {
@@ -316,12 +321,42 @@ router.post('/resend-2fa', async (req, res, next) => {
     session.code = newOtp;
     session.expiresAt = Date.now() + 10 * 60 * 1000;
 
-    await sendVerificationEmail(session.email, session.userEmail, newOtp);
-    console.log(`✉️ Resent 2FA code to ${session.email} (Code: ${newOtp})`);
+    const target = session.userEmail || session.email;
+    await sendVerificationEmail(target, target, newOtp);
+    console.log(`✉️ Resent 2FA code to ${target} (Code: ${newOtp})`);
 
     res.json({
       success: true,
-      data: { message: `New verification code sent to ${session.email}` },
+      data: { message: `New verification code sent to ${target}` },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const resendRegistrationSchema = z.object({
+  registerToken: z.string().min(10),
+});
+
+router.post('/resend-registration-otp', async (req, res, next) => {
+  try {
+    const { registerToken } = resendRegistrationSchema.parse(req.body);
+    const session = registrationStore.get(registerToken);
+
+    if (!session) {
+      throw new AppError(400, 'Registration session expired. Please fill out the registration form again.', 'SESSION_EXPIRED');
+    }
+
+    const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    session.code = newOtp;
+    session.expiresAt = Date.now() + 10 * 60 * 1000;
+
+    await sendRegistrationEmail(session.data, newOtp);
+    console.log(`✉️ Resent registration OTP directly to ${session.data.email} (Code: ${newOtp})`);
+
+    res.json({
+      success: true,
+      data: { message: `New verification code sent to ${session.data.email}` },
     });
   } catch (err) {
     next(err);
@@ -368,7 +403,7 @@ router.post('/register', async (req, res, next) => {
     // Generate 6-digit OTP for registration verification
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const registerToken = crypto.randomUUID();
-    const targetEmail = 'rymec.ismart12@gmail.com';
+    const targetEmail = normalizedEmail;
 
     registrationStore.set(registerToken, {
       data: {
@@ -385,7 +420,7 @@ router.post('/register', async (req, res, next) => {
         { ...body, email: normalizedEmail, usn: normalizedUsn },
         otp
       );
-      console.log(`✉️ Student Registration OTP sent to ${targetEmail} and ${normalizedEmail} (Code: ${otp})`);
+      console.log(`✉️ Student Registration OTP sent directly to registered email: ${targetEmail} (Code: ${otp})`);
     } catch (mailErr: any) {
       console.error('Failed to send registration email:', mailErr?.message || mailErr);
     }
@@ -396,8 +431,8 @@ router.post('/register', async (req, res, next) => {
         require2FA: true,
         registerToken,
         email: targetEmail,
-        studentEmail: normalizedEmail,
-        message: 'A 6-digit registration code was dispatched via Gmail SMTP.',
+        studentEmail: targetEmail,
+        message: `A 6-digit registration code was dispatched to ${targetEmail}.`,
       },
     });
   } catch (err) {

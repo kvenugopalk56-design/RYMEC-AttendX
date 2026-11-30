@@ -51,6 +51,7 @@ interface AuthContextValue {
   resend2FA: (twoFactorToken: string) => Promise<void>;
   registerStudent: (input: RegisterStudentInput) => Promise<RegisterResponse>;
   verifyRegistration: (registerToken: string, code: string) => Promise<AuthUser>;
+  resendRegistrationOTP: (registerToken: string) => Promise<void>;
   logout: () => void;
   refreshNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
@@ -195,7 +196,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     pushToast({
       title: 'Code Resent',
-      message: 'A new 2-step verification code was sent to rymec.ismart12@gmail.com.',
+      message: 'A new 2-step verification code has been dispatched to your email.',
+      variant: 'info',
+    });
+  };
+
+  const resendRegistrationOTP = async (registerToken: string): Promise<void> => {
+    await apiRequest<{ message: string }>('/api/auth/resend-registration-otp', {
+      method: 'POST',
+      body: JSON.stringify({ registerToken }),
+    });
+    pushToast({
+      title: 'Code Resent',
+      message: 'A new registration code has been dispatched to your registered email.',
       variant: 'info',
     });
   };
@@ -262,6 +275,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         resend2FA,
         registerStudent,
         verifyRegistration,
+        resendRegistrationOTP,
         logout,
         refreshNotifications,
         markNotificationRead,

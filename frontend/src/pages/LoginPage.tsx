@@ -38,7 +38,7 @@ const SECTIONS = ['A', 'B', 'C', 'D'];
 const ACCOMMODATIONS: Array<'Day Scholar' | 'Hostel' | 'PG'> = ['Day Scholar', 'Hostel', 'PG'];
 
 export function LoginPage() {
-  const { login, verify2FA, resend2FA, registerStudent, verifyRegistration } = useAuth();
+  const { login, verify2FA, resend2FA, registerStudent, verifyRegistration, resendRegistrationOTP } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   // Mode: 'SIGN_IN' or 'REGISTER'
@@ -65,7 +65,7 @@ export function LoginPage() {
   // 2FA Verification State
   const [twoFactorToken, setTwoFactorToken] = useState<string | null>(null);
   const [registerToken, setRegisterToken] = useState<string | null>(null);
-  const [targetEmail, setTargetEmail] = useState('rymec.ismart12@gmail.com');
+  const [targetEmail, setTargetEmail] = useState('');
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const [submitting, setSubmitting] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
@@ -96,7 +96,7 @@ export function LoginPage() {
       if (res.require2FA && res.twoFactorToken) {
         setTwoFactorToken(res.twoFactorToken);
         setRegisterToken(null);
-        setTargetEmail(res.email || 'rymec.ismart12@gmail.com');
+        setTargetEmail(res.userEmail || res.email || loginEmail.toLowerCase().trim());
         setStep('TWO_FACTOR');
         setOtpDigits(['', '', '', '', '', '']);
         setResendCooldown(30);
@@ -140,7 +140,7 @@ export function LoginPage() {
       if (res.require2FA && res.registerToken) {
         setRegisterToken(res.registerToken);
         setTwoFactorToken(null);
-        setTargetEmail(res.email || 'rymec.ismart12@gmail.com');
+        setTargetEmail(res.studentEmail || res.email || regEmail.toLowerCase().trim());
         setStep('TWO_FACTOR');
         setOtpDigits(['', '', '', '', '', '']);
         setResendCooldown(30);
@@ -224,7 +224,9 @@ export function LoginPage() {
     setResending(true);
     setError(null);
     try {
-      if (twoFactorToken) {
+      if (mode === 'REGISTER' && registerToken) {
+        await resendRegistrationOTP(registerToken);
+      } else if (twoFactorToken) {
         await resend2FA(twoFactorToken);
       }
       setResendCooldown(45);
