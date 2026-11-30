@@ -723,24 +723,23 @@ router.get(
 
       if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
 
-      const enrollments = await prisma.enrollment.findMany({
-        where: {
-          subjectId: session.subjectId,
-          isActive: true,
-          student: { sectionId: session.sectionId },
-        },
-        include: {
-          student: {
-            include: {
-              user: { select: { id: true, fullName: true, email: true } },
-              devices: { where: { status: DeviceStatus.ACTIVE } },
+      const [enrollments, requests, records, entryLogs, proxyAlerts, priorIncidents] = await Promise.all([
+        prisma.enrollment.findMany({
+          where: {
+            subjectId: session.subjectId,
+            isActive: true,
+            student: { sectionId: session.sectionId },
+          },
+          include: {
+            student: {
+              include: {
+                user: { select: { id: true, fullName: true, email: true } },
+                devices: { where: { status: DeviceStatus.ACTIVE } },
+              },
             },
           },
-        },
-        orderBy: { student: { usn: 'asc' } },
-      });
-
-      const [requests, records, entryLogs, proxyAlerts, priorIncidents] = await Promise.all([
+          orderBy: { student: { usn: 'asc' } },
+        }),
         prisma.attendanceRequest.findMany({ where: { sessionId: session.id } }),
         prisma.attendanceRecord.findMany({ where: { sessionId: session.id } }),
         prisma.attendanceEntryLog.findMany({ where: { sessionId: session.id } }),
