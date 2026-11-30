@@ -9,6 +9,9 @@ import { logAudit } from '../services/auditService';
 
 const router = Router();
 
+const overviewCache = new Map<string, { data: any; time: number }>();
+const OVERVIEW_CACHE_TTL = 15 * 1000; // 15 seconds
+
 /**
  * GET /api/admin/overview
  * Rich institution / department analytics + explainable AI insights (FastAPI ML or rules fallback).
@@ -21,6 +24,15 @@ router.get(
     try {
       const { role, departmentId } = req.user!;
       const deptFilter = role === RoleName.DEPT_ADMIN && departmentId ? { departmentId } : {};
+      const cacheKey = `${role}-${departmentId || 'all'}`;
+
+      const hit = overviewCache.get(cacheKey);
+      if (hit && Date.now() - hit.time < OVERVIEW_CACHE_TTL) {
+        return res.json({
+          success: true,
+          data: hit.data,
+        });
+      }
 
       const [
         totalStudents,
@@ -254,26 +266,30 @@ router.get(
         aiInsights = fallbackInsights();
       }
 
+      const overviewData = {
+        kpis: {
+          totalStudents,
+          totalFaculty,
+          totalDepartments: departments.length,
+          activeSessions,
+          overallAttendancePct,
+          lowAttendanceCount: lowAttendanceStudents.length,
+          confirmedIncidents,
+          pendingAppeals,
+          openProxyAlerts,
+        },
+        lowAttendanceStudents,
+        subjectAnalytics,
+        departmentComparison,
+        attendanceTrend,
+        aiInsights,
+      };
+
+      overviewCache.set(cacheKey, { data: overviewData, time: Date.now() });
+
       res.json({
         success: true,
-        data: {
-          kpis: {
-            totalStudents,
-            totalFaculty,
-            totalDepartments: departments.length,
-            activeSessions,
-            overallAttendancePct,
-            lowAttendanceCount: lowAttendanceStudents.length,
-            confirmedIncidents,
-            pendingAppeals,
-            openProxyAlerts,
-          },
-          lowAttendanceStudents,
-          subjectAnalytics,
-          departmentComparison,
-          attendanceTrend,
-          aiInsights,
-        },
+        data: overviewData,
       });
     } catch (err) {
       next(err);
@@ -281,12 +297,28 @@ router.get(
   }
 );
 
+let cachedMetadata: any = null;
+let cachedMetadataTime = 0;
+const METADATA_CACHE_TTL = 30 * 1000; // 30 seconds cache for instant response
+
+export function invalidateMetadataCache() {
+  cachedMetadata = null;
+  cachedMetadataTime = 0;
+}
+
 router.get(
   '/metadata',
   requireAuth,
   requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN, RoleName.FACULTY),
   async (_req, res, next) => {
     try {
+      if (cachedMetadata && Date.now() - cachedMetadataTime < METADATA_CACHE_TTL) {
+        return res.json({
+          success: true,
+          data: cachedMetadata,
+        });
+      }
+
       const [departments, semesters, sections, subjects, faculty, students, timetables, policies, pendingDevices] =
         await Promise.all([
           prisma.department.findMany({ orderBy: { code: 'asc' } }),
@@ -327,19 +359,22 @@ router.get(
           }),
         ]);
 
+      cachedMetadata = {
+        departments,
+        semesters,
+        sections,
+        subjects,
+        faculty,
+        students,
+        timetables,
+        policies,
+        pendingDevices,
+      };
+      cachedMetadataTime = Date.now();
+
       res.json({
         success: true,
-        data: {
-          departments,
-          semesters,
-          sections,
-          subjects,
-          faculty,
-          students,
-          timetables,
-          policies,
-          pendingDevices,
-        },
+        data: cachedMetadata,
       });
     } catch (err) {
       next(err);
