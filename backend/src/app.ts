@@ -13,6 +13,7 @@ import { errorHandler } from './middleware/errorHandler';
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(helmet());
   app.use(
@@ -28,7 +29,7 @@ export function createApp() {
     })
   );
   app.use(express.json({ limit: '1mb' }));
-  if (env.NODE_ENV !== 'test') {
+  if (env.NODE_ENV !== 'test' && !process.env.VERCEL) {
     app.use(morgan('dev'));
   }
 

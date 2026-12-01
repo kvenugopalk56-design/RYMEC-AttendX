@@ -38,18 +38,35 @@ const SECTIONS = ['A', 'B', 'C', 'D'];
 const ACCOMMODATIONS: Array<'Day Scholar' | 'Hostel' | 'PG'> = ['Day Scholar', 'Hostel', 'PG'];
 
 export function LoginPage() {
-  const { login, verify2FA, resend2FA, registerStudent, verifyRegistration, resendRegistrationOTP } = useAuth();
+  const {
+    login,
+    verify2FA,
+    resend2FA,
+    registerStudent,
+    verifyRegistration,
+    resendRegistrationOTP,
+    forgotPassword,
+    resendResetOTP,
+    resetPassword,
+  } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   // Mode: 'SIGN_IN' or 'REGISTER'
   const [mode, setMode] = useState<'SIGN_IN' | 'REGISTER'>('SIGN_IN');
 
-  // Step: 'FORM' or 'TWO_FACTOR'
-  const [step, setStep] = useState<'FORM' | 'TWO_FACTOR'>('FORM');
+  // Step: 'FORM' | 'TWO_FACTOR' | 'FORGOT_EMAIL' | 'FORGOT_RESET'
+  const [step, setStep] = useState<'FORM' | 'TWO_FACTOR' | 'FORGOT_EMAIL' | 'FORGOT_RESET'>('FORM');
 
   // Sign In State
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+
+  // Forgot Password State
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [resetToken, setResetToken] = useState<string | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Register State
   const [regName, setRegName] = useState('');
@@ -224,10 +241,15 @@ export function LoginPage() {
     setResending(true);
     setError(null);
     try {
-      if (mode === 'REGISTER' && registerToken) {
-        await resendRegistrationOTP(registerToken);
+      if (step === 'FORGOT_RESET' && resetToken) {
+        const nextToken = await resendResetOTP(resetToken);
+        if (nextToken) setResetToken(nextToken);
+      } else if (mode === 'REGISTER' && registerToken) {
+        const nextToken = await resendRegistrationOTP(registerToken);
+        if (nextToken) setRegisterToken(nextToken);
       } else if (twoFactorToken) {
-        await resend2FA(twoFactorToken);
+        const nextToken = await resend2FA(twoFactorToken);
+        if (nextToken) setTwoFactorToken(nextToken);
       }
       setResendCooldown(45);
       setOtpDigits(['', '', '', '', '', '']);
@@ -236,6 +258,66 @@ export function LoginPage() {
       setError(err instanceof ApiError ? err.message : 'Failed to resend code. Please try again.');
     } finally {
       setResending(false);
+    }
+  };
+
+  // Handle Forgot Password (Step 1: send OTP email)
+  const handleForgotEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotEmail.trim()) return;
+    setSubmitting(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await forgotPassword(forgotEmail.toLowerCase().trim());
+      setResetToken(res.resetToken);
+      setTargetEmail(res.email);
+      setOtpDigits(['', '', '', '', '', '']);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setResendCooldown(30);
+      setStep('FORGOT_RESET');
+      setTimeout(() => inputRefs.current[0]?.focus(), 150);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not find an account with this email.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Handle Reset Password (Step 2: verify OTP & save new password)
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const code = otpDigits.join('');
+    if (code.length !== 6) {
+      setError('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError('Passwords do not match. Please re-enter.');
+      return;
+    }
+    if (!resetToken) {
+      setError('Reset session expired. Please request a new code.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const msg = await resetPassword(resetToken, code, newPassword);
+      setLoginEmail(targetEmail);
+      setLoginPassword('');
+      setMode('SIGN_IN');
+      setStep('FORM');
+      setSuccessMsg(msg);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Invalid or expired reset code.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -295,6 +377,7 @@ export function LoginPage() {
                       onClick={() => {
                         setMode('SIGN_IN');
                         setError(null);
+                        setSuccessMsg(null);
                       }}
                       className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all ${
                         mode === 'SIGN_IN'
@@ -302,13 +385,14 @@ export function LoginPage() {
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      Sign In
+                      Login
                     </button>
                     <button
                       type="button"
                       onClick={() => {
                         setMode('REGISTER');
                         setError(null);
+                        setSuccessMsg(null);
                       }}
                       className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all ${
                         mode === 'REGISTER'
@@ -324,10 +408,10 @@ export function LoginPage() {
                   {mode === 'SIGN_IN' ? (
                     <div>
                       <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
-                        Sign In to AttendX
+                        Login to AttendX
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Enter your institutional email & password to receive your 2-step verification code
+                        Enter your registered email & password to access your dashboard
                       </p>
 
                       <form onSubmit={handleLoginSubmit} className="mt-5 space-y-4">
@@ -341,7 +425,10 @@ export function LoginPage() {
                               type="email"
                               required
                               value={loginEmail}
-                              onChange={(e) => setLoginEmail(e.target.value)}
+                              onChange={(e) => {
+                                setLoginEmail(e.target.value);
+                                setError(null);
+                              }}
                               className="neu-input w-full pl-10 text-sm"
                               placeholder="e.g. prof.ananya@rymec.edu.in"
                             />
@@ -349,21 +436,44 @@ export function LoginPage() {
                         </div>
 
                         <div>
-                          <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                            Password
-                          </label>
+                          <div className="flex items-center justify-between">
+                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Password
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setForgotEmail(loginEmail);
+                                setError(null);
+                                setSuccessMsg(null);
+                                setStep('FORGOT_EMAIL');
+                              }}
+                              className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                            >
+                              Forgot Password?
+                            </button>
+                          </div>
                           <div className="relative mt-1.5">
                             <Lock className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                             <input
                               type="password"
                               required
                               value={loginPassword}
-                              onChange={(e) => setLoginPassword(e.target.value)}
+                              onChange={(e) => {
+                                setLoginPassword(e.target.value);
+                                setError(null);
+                              }}
                               className="neu-input w-full pl-10 text-sm"
                               placeholder="Enter password"
                             />
                           </div>
                         </div>
+
+                        {successMsg && (
+                          <div className="rounded-xl p-3 bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                            {successMsg}
+                          </div>
+                        )}
 
                         {error && (
                           <div className="rounded-xl p-3 bg-rose-500/15 border border-rose-500/30 text-xs text-rose-500 font-medium">
@@ -378,11 +488,11 @@ export function LoginPage() {
                         >
                           {submitting ? (
                             <>
-                              <RefreshCw className="h-4 w-4 animate-spin" /> Verifying Credentials...
+                              <RefreshCw className="h-4 w-4 animate-spin" /> Logging in...
                             </>
                           ) : (
                             <>
-                              Continue with 2-Step Auth <ArrowRight className="h-4 w-4" />
+                              Login <ArrowRight className="h-4 w-4" />
                             </>
                           )}
                         </button>
@@ -618,14 +728,215 @@ export function LoginPage() {
                           onClick={() => {
                             setMode('SIGN_IN');
                             setError(null);
+                            setSuccessMsg(null);
                           }}
                           className="font-bold text-blue-600 dark:text-blue-400 hover:underline"
                         >
-                          Sign In here
+                          Login here
                         </button>
                       </>
                     )}
                   </p>
+                </div>
+              </motion.div>
+            ) : step === 'FORGOT_EMAIL' ? (
+              /* FORGOT PASSWORD STEP 1: ENTER EMAIL */
+              <motion.div
+                key="step-forgot-email"
+                initial={{ opacity: 0, x: 16 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -16 }}
+                className="flex-1 flex flex-col justify-between"
+              >
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('FORM');
+                      setMode('SIGN_IN');
+                      setError(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-blue-500 dark:text-slate-400 mb-4 transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Back to Login
+                  </button>
+
+                  <div className="h-12 w-12 rounded-2xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-500 mb-3.5">
+                    <Lock className="h-6 w-6" />
+                  </div>
+
+                  <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                    Forgot Password
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                    Enter your registered email address and we will send a 6-digit password reset code to your inbox.
+                  </p>
+
+                  <form onSubmit={handleForgotEmailSubmit} className="mt-5 space-y-4">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        Registered Email Address
+                      </label>
+                      <div className="relative mt-1.5">
+                        <Mail className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="email"
+                          required
+                          value={forgotEmail}
+                          onChange={(e) => {
+                            setForgotEmail(e.target.value);
+                            setError(null);
+                          }}
+                          className="neu-input w-full pl-10 text-sm"
+                          placeholder="Enter your registered email"
+                        />
+                      </div>
+                    </div>
+
+                    {error && (
+                      <div className="rounded-xl p-3 bg-rose-500/15 border border-rose-500/30 text-xs text-rose-500 font-medium">
+                        {error}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={submitting || !forgotEmail.trim()}
+                      className="neu-btn w-full py-3.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-xl shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                    >
+                      {submitting ? (
+                        <>
+                          <RefreshCw className="h-4 w-4 animate-spin" /> Sending Reset Code...
+                        </>
+                      ) : (
+                        <>
+                          Send Reset Code <ArrowRight className="h-4 w-4" />
+                        </>
+                      )}
+                    </button>
+                  </form>
+                </div>
+              </motion.div>
+            ) : step === 'FORGOT_RESET' ? (
+              /* FORGOT PASSWORD STEP 2: VERIFY OTP + NEW PASSWORD */
+              <motion.div
+                key="step-forgot-reset"
+                initial={{ opacity: 0, x: 16 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -16 }}
+                className="flex-1 flex flex-col justify-between"
+              >
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('FORGOT_EMAIL');
+                      setError(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-blue-500 dark:text-slate-400 mb-4 transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Change Email
+                  </button>
+
+                  <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                    Reset Password
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                    Enter the 6-digit code sent to <strong className="text-blue-500">{targetEmail}</strong> and choose a new password.
+                  </p>
+
+                  <form onSubmit={handleResetPasswordSubmit} className="mt-5 space-y-4">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-2 text-center">
+                        6-Digit Verification Code
+                      </label>
+                      <div className="flex justify-between gap-2 max-w-sm mx-auto">
+                        {otpDigits.map((digit, idx) => (
+                          <input
+                            key={idx}
+                            ref={(el) => (inputRefs.current[idx] = el)}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={1}
+                            value={digit}
+                            onChange={(e) => handleOtpChange(idx, e.target.value)}
+                            onKeyDown={(e) => handleKeyDown(idx, e)}
+                            onPaste={idx === 0 ? handlePaste : undefined}
+                            className="w-11 h-12 sm:w-12 sm:h-14 text-center text-lg sm:text-xl font-mono font-bold rounded-xl bg-slate-900/5 dark:bg-white/5 border border-slate-300 dark:border-white/15 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 text-slate-900 dark:text-white outline-none transition-all shadow-inner"
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          New Password
+                        </label>
+                        <div className="relative mt-1">
+                          <Lock className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="password"
+                            required
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            className="neu-input w-full pl-9 py-2 text-xs"
+                            placeholder="Min 6 chars"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Confirm New Password
+                        </label>
+                        <div className="relative mt-1">
+                          <Lock className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="password"
+                            required
+                            value={confirmNewPassword}
+                            onChange={(e) => setConfirmNewPassword(e.target.value)}
+                            className="neu-input w-full pl-9 py-2 text-xs"
+                            placeholder="Re-enter password"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {error && (
+                      <div className="rounded-xl p-3 bg-rose-500/15 border border-rose-500/30 text-xs text-rose-500 font-medium text-center">
+                        {error}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={submitting || otpDigits.some((d) => !d) || !newPassword || !confirmNewPassword}
+                      className="neu-btn w-full py-3.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-xl shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                    >
+                      {submitting ? (
+                        <>
+                          <RefreshCw className="h-4 w-4 animate-spin" /> Updating Password...
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="h-4 w-4" /> Reset Password & Login
+                        </>
+                      )}
+                    </button>
+                  </form>
+                </div>
+
+                <div className="mt-5 pt-3 border-t border-slate-200/60 dark:border-white/10 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Didn't receive the code?</span>
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    disabled={resendCooldown > 0 || resending}
+                    className="font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
+                  >
+                    {resending ? 'Sending...' : resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : 'Resend Code'}
+                  </button>
                 </div>
               </motion.div>
             ) : (

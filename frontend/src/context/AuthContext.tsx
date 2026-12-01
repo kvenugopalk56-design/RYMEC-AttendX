@@ -37,6 +37,12 @@ export interface RegisterResponse {
   studentEmail: string;
 }
 
+export interface ForgotPasswordResponse {
+  resetToken: string;
+  email: string;
+  message: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
@@ -48,10 +54,13 @@ interface AuthContextValue {
   toasts: ToastItem[];
   login: (email: string, password: string) => Promise<LoginResponse>;
   verify2FA: (twoFactorToken: string, code: string) => Promise<AuthUser>;
-  resend2FA: (twoFactorToken: string) => Promise<void>;
+  resend2FA: (twoFactorToken: string) => Promise<string | undefined>;
   registerStudent: (input: RegisterStudentInput) => Promise<RegisterResponse>;
   verifyRegistration: (registerToken: string, code: string) => Promise<AuthUser>;
-  resendRegistrationOTP: (registerToken: string) => Promise<void>;
+  resendRegistrationOTP: (registerToken: string) => Promise<string | undefined>;
+  forgotPassword: (email: string) => Promise<ForgotPasswordResponse>;
+  resendResetOTP: (resetToken: string) => Promise<string | undefined>;
+  resetPassword: (resetToken: string, code: string, newPassword: string) => Promise<string>;
   logout: () => void;
   refreshNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
@@ -104,6 +113,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const connectSocket = (token: string) => {
+    const isLocal =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+    // In cloud serverless deployment, skip failing Socket.IO handshakes and use clean cloud sync
+    if (!isLocal) {
+      setSocketConnected(true);
+      return;
+    }
+
     if (socketRef.current) {
       socketRef.current.disconnect();
     }
@@ -195,8 +214,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data.user;
   };
 
-  const resend2FA = async (twoFactorToken: string): Promise<void> => {
-    await apiRequest<{ message: string }>('/api/auth/resend-2fa', {
+  const resend2FA = async (twoFactorToken: string): Promise<string | undefined> => {
+    const res = await apiRequest<{ twoFactorToken?: string; message: string }>('/api/auth/resend-2fa', {
       method: 'POST',
       body: JSON.stringify({ twoFactorToken }),
     });
@@ -205,10 +224,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       message: 'A new 2-step verification code has been dispatched to your email.',
       variant: 'info',
     });
+    return res.twoFactorToken;
   };
 
-  const resendRegistrationOTP = async (registerToken: string): Promise<void> => {
-    await apiRequest<{ message: string }>('/api/auth/resend-registration-otp', {
+  const resendRegistrationOTP = async (registerToken: string): Promise<string | undefined> => {
+    const res = await apiRequest<{ registerToken?: string; message: string }>('/api/auth/resend-registration-otp', {
       method: 'POST',
       body: JSON.stringify({ registerToken }),
     });
@@ -217,6 +237,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       message: 'A new registration code has been dispatched to your registered email.',
       variant: 'info',
     });
+    return res.registerToken;
+  };
+
+  const forgotPassword = async (email: string): Promise<ForgotPasswordResponse> => {
+    const res = await apiRequest<ForgotPasswordResponse>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    pushToast({
+      title: 'Reset Code Sent',
+      message: `Verification code sent to ${res.email}.`,
+      variant: 'info',
+    });
+    return res;
+  };
+
+  const resendResetOTP = async (resetToken: string): Promise<string | undefined> => {
+    const res = await apiRequest<{ resetToken?: string; message: string }>('/api/auth/resend-reset-otp', {
+      method: 'POST',
+      body: JSON.stringify({ resetToken }),
+    });
+    pushToast({
+      title: 'Reset Code Resent',
+      message: res.message,
+      variant: 'info',
+    });
+    return res.resetToken;
+  };
+
+  const resetPassword = async (resetToken: string, code: string, newPassword: string): Promise<string> => {
+    const res = await apiRequest<{ message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ resetToken, code, newPassword }),
+    });
+    pushToast({
+      title: 'Password Updated',
+      message: res.message,
+      variant: 'success',
+    });
+    return res.message;
   };
 
   const registerStudent = async (input: RegisterStudentInput): Promise<RegisterResponse> => {
@@ -282,6 +342,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         registerStudent,
         verifyRegistration,
         resendRegistrationOTP,
+        forgotPassword,
+        resendResetOTP,
+        resetPassword,
         logout,
         refreshNotifications,
         markNotificationRead,

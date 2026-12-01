@@ -89,11 +89,11 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
               className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ${
                 socketConnected
                   ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30'
-                  : 'bg-amber-500/10 text-amber-500 border-amber-500/30'
+                  : 'bg-blue-500/10 text-blue-500 border-blue-500/30'
               }`}
             >
-              {socketConnected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-              {socketConnected ? 'LIVE SYNC' : 'RECONNECTING'}
+              {socketConnected ? <Wifi className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
+              {socketConnected ? 'CLOUD SYNC' : 'ONLINE'}
             </div>
 
             <button

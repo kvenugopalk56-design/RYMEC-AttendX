@@ -239,31 +239,39 @@ router.get(
         };
       };
 
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 1500);
-        const mlRes = await fetch(`${env.ML_SERVICE_URL}/analyze-trends`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            overall_pct: overallAttendancePct,
-            low_attendance_students: lowAttendanceStudents,
-            subject_analytics: subjectAnalytics,
-            trend: attendanceTrend,
-            confirmed_incidents: confirmedIncidents,
-            open_alerts: openProxyAlerts,
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
-        if (mlRes.ok) {
-          const parsed = (await mlRes.json()) as typeof aiInsights;
-          aiInsights = parsed;
-        } else {
+      const skipLocalMl =
+        env.ML_SERVICE_URL.includes('127.0.0.1') &&
+        (process.env.VERCEL === '1' || env.NODE_ENV === 'production');
+
+      if (skipLocalMl) {
+        aiInsights = fallbackInsights();
+      } else {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 1200);
+          const mlRes = await fetch(`${env.ML_SERVICE_URL}/analyze-trends`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              overall_pct: overallAttendancePct,
+              low_attendance_students: lowAttendanceStudents,
+              subject_analytics: subjectAnalytics,
+              trend: attendanceTrend,
+              confirmed_incidents: confirmedIncidents,
+              open_alerts: openProxyAlerts,
+            }),
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          if (mlRes.ok) {
+            const parsed = (await mlRes.json()) as typeof aiInsights;
+            aiInsights = parsed;
+          } else {
+            aiInsights = fallbackInsights();
+          }
+        } catch {
           aiInsights = fallbackInsights();
         }
-      } catch {
-        aiInsights = fallbackInsights();
       }
 
       const overviewData = {

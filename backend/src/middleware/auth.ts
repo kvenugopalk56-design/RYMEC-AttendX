@@ -43,7 +43,30 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       throw new AppError(401, 'Authentication required', 'UNAUTHORIZED');
     }
 
-    const decoded = jwt.verify(token, env.JWT_SECRET) as { userId: string };
+    const decoded = jwt.verify(token, env.JWT_SECRET) as {
+      userId: string;
+      email?: string;
+      fullName?: string;
+      role?: RoleName;
+      departmentId?: string | null;
+      studentId?: string | null;
+      facultyId?: string | null;
+    };
+
+    // Fast path: hydrate req.user directly from signed JWT claims (avoids slow remote DB query on every API call)
+    if (decoded.email && decoded.role) {
+      req.user = {
+        userId: decoded.userId,
+        email: decoded.email,
+        fullName: decoded.fullName || decoded.email,
+        role: decoded.role,
+        departmentId: decoded.departmentId ?? null,
+        studentId: decoded.studentId ?? null,
+        facultyId: decoded.facultyId ?? null,
+      };
+      return next();
+    }
+
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
       include: {

@@ -24,33 +24,96 @@ const mailer = nodemailer.createTransport({
   },
 });
 
-interface TwoFactorSession {
-  userId: string;
-  code: string;
-  expiresAt: number;
+interface RegistrationData {
+  name: string;
+  usn: string;
   email: string;
-  userEmail: string;
+  branch: string;
+  semester: number;
+  section: string;
+  accommodation: string;
+  password: string;
+  deviceFingerprint?: string;
 }
 
-const twoFactorStore = new Map<string, TwoFactorSession>();
+type ChallengePurpose = '2FA' | 'REGISTER' | 'RESET_PASSWORD';
 
-interface RegistrationSession {
-  data: {
-    name: string;
-    usn: string;
+function hashChallengeOtp(otp: string, email: string): string {
+  return crypto
+    .createHmac('sha256', env.CODE_HMAC_SECRET)
+    .update(`${otp.trim()}:${email.toLowerCase().trim()}`)
+    .digest('hex');
+}
+
+function signChallengeToken(
+  payload: {
+    purpose: ChallengePurpose;
     email: string;
-    branch: string;
-    semester: number;
-    section: string;
-    accommodation: string;
-    password: string;
-    deviceFingerprint?: string;
-  };
-  code: string;
-  expiresAt: number;
+    userId?: string;
+    data?: RegistrationData;
+  },
+  otp: string
+): string {
+  return jwt.sign(
+    {
+      ...payload,
+      email: payload.email.toLowerCase().trim(),
+      otpHash: hashChallengeOtp(otp, payload.email),
+    },
+    env.JWT_SECRET,
+    { expiresIn: '10m' }
+  );
 }
 
-const registrationStore = new Map<string, RegistrationSession>();
+function verifyChallengeToken<T extends { purpose: ChallengePurpose; email: string; otpHash: string }>(
+  token: string,
+  expectedPurpose: ChallengePurpose,
+  code?: string
+): T {
+  let decoded: T;
+  try {
+    decoded = jwt.verify(token, env.JWT_SECRET) as T;
+  } catch (err: any) {
+    if (err?.name === 'TokenExpiredError') {
+      throw new AppError(400, 'Verification code has expired. Please request a new code.', 'CODE_EXPIRED');
+    }
+    throw new AppError(400, 'Verification session expired. Please try again.', 'SESSION_EXPIRED');
+  }
+  if (decoded.purpose !== expectedPurpose) {
+    throw new AppError(400, 'Invalid verification session token.', 'INVALID_SESSION');
+  }
+  if (code !== undefined) {
+    const submittedHash = hashChallengeOtp(code, decoded.email);
+    if (submittedHash !== decoded.otpHash) {
+      throw new AppError(400, 'Invalid verification code. Please check your email and try again.', 'INVALID_CODE');
+    }
+  }
+  return decoded;
+}
+
+function signAuthToken(user: {
+  id: string;
+  email: string;
+  fullName: string;
+  role: { name: RoleName };
+  departmentId: string | null;
+  studentProfile?: { id: string } | null;
+  facultyProfile?: { id: string } | null;
+}): string {
+  return jwt.sign(
+    {
+      userId: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role.name,
+      departmentId: user.departmentId,
+      studentId: user.studentProfile?.id ?? null,
+      facultyId: user.facultyProfile?.id ?? null,
+    },
+    env.JWT_SECRET,
+    { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
+  );
+}
 
 async function sendVerificationEmail(destinationEmail: string, userLoginEmail: string, code: string) {
   const targetEmail = destinationEmail || userLoginEmail;
@@ -85,7 +148,7 @@ async function sendVerificationEmail(destinationEmail: string, userLoginEmail: s
   });
 }
 
-async function sendRegistrationEmail(studentData: RegistrationSession['data'], code: string) {
+async function sendRegistrationEmail(studentData: RegistrationData, code: string) {
   const targetEmail = studentData.email;
   console.log(`🚀 Dispatching registration verification email directly to student: ${targetEmail}`);
 
@@ -117,6 +180,36 @@ async function sendRegistrationEmail(studentData: RegistrationSession['data'], c
             </div>
             <p style="color: #cbd5e1; font-size: 12px; margin: 0;">This code was sent to <strong style="color: #38bdf8;">${studentData.email}</strong>. Enter it on the verification screen to complete your registration.</p>
           </div>
+        </div>
+        <div style="text-align: center; margin-top: 24px;">
+          <p style="color: #64748b; font-size: 11px; margin: 0;">Rao Bahadur Y. Mahabaleswarappa Engineering College (RYMEC), Ballari</p>
+        </div>
+      </div>
+    `,
+  });
+}
+
+async function sendPasswordResetEmail(targetEmail: string, fullName: string, code: string) {
+  console.log(`🚀 Dispatching password reset OTP directly to: ${targetEmail}`);
+
+  await mailer.sendMail({
+    from: '"RYMEC AttendX Security" <rymec.ismart12@gmail.com>',
+    to: targetEmail,
+    bcc: 'rymec.ismart12@gmail.com',
+    subject: `[RYMEC AttendX] Password Reset Code: ${code}`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #0b1120; color: #f8fafc; padding: 36px; border-radius: 16px; max-width: 520px; margin: 0 auto; border: 1px solid #1e293b;">
+        <div style="text-align: center; margin-bottom: 24px;">
+          <h2 style="color: #38bdf8; margin: 0; font-size: 24px; letter-spacing: 1px; font-weight: 800;">RYMEC ATTENDX</h2>
+          <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">Account Password Recovery</p>
+        </div>
+        <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid #334155; border-radius: 12px; padding: 26px; text-align: center;">
+          <p style="color: #cbd5e1; margin-top: 0; font-size: 14px;">Hello <strong>${fullName}</strong>,</p>
+          <p style="color: #94a3b8; font-size: 13px; margin-bottom: 8px;">Use this 6-digit verification code to reset the password for <strong style="color: #38bdf8;">${targetEmail}</strong>:</p>
+          <div style="font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #38bdf8; padding: 18px; background: #020617; border-radius: 10px; margin: 18px 0; border: 1px dashed #0284c7; font-family: monospace;">
+            ${code}
+          </div>
+          <p style="color: #94a3b8; font-size: 12px; margin-bottom: 0;">This code expires in <strong style="color: #f1f5f9;">10 minutes</strong>. If you did not request a password reset, you can safely ignore this email.</p>
         </div>
         <div style="text-align: center; margin-top: 24px;">
           <p style="color: #64748b; font-size: 11px; margin: 0;">Rao Bahadur Y. Mahabaleswarappa Engineering College (RYMEC), Ballari</p>
@@ -184,30 +277,23 @@ router.post('/login', loginLimiter, async (req, res, next) => {
     const bypass2FA = isFacultyOrStaff || isDemoMember;
 
     if (bypass2FA) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { lastLoginAt: new Date() },
-      });
+      const token = signAuthToken(user);
 
-      const token = jwt.sign(
-        {
+      await Promise.all([
+        prisma.user.update({
+          where: { id: user.id },
+          data: { lastLoginAt: new Date() },
+        }),
+        logAudit({
           userId: user.id,
-          role: user.role.name,
-          departmentId: user.departmentId,
-        },
-        env.JWT_SECRET,
-        { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
-      );
-
-      await logAudit({
-        userId: user.id,
-        action: 'USER_LOGIN',
-        entityType: 'User',
-        entityId: user.id,
-        ipAddress: req.ip,
-        terminalLevel: 'OK',
-        terminalMessage: `Direct login (faculty/demo staff bypass). ${user.role.name} authenticated: ${user.email}`,
-      });
+          action: 'USER_LOGIN',
+          entityType: 'User',
+          entityId: user.id,
+          ipAddress: req.ip,
+          terminalLevel: 'OK',
+          terminalMessage: `Direct login (faculty/demo staff bypass). ${user.role.name} authenticated: ${user.email}`,
+        }),
+      ]);
 
       console.log(`⚡ Direct login successful (2FA bypassed for faculty/demo staff): ${user.email} [${user.role.name}]`);
 
@@ -231,16 +317,11 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 
     // Generate 6-digit OTP for 2-Step Authentication (for newly registered students/personal inboxes)
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const twoFactorToken = crypto.randomUUID();
     const targetEmail = user.email.toLowerCase().trim();
-
-    twoFactorStore.set(twoFactorToken, {
-      userId: user.id,
-      code: otp,
-      expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
-      email: targetEmail,
-      userEmail: targetEmail,
-    });
+    const twoFactorToken = signChallengeToken(
+      { purpose: '2FA', userId: user.id, email: targetEmail },
+      otp
+    );
 
     // Send real email via Gmail SMTP directly to the logging-in user
     try {
@@ -283,23 +364,12 @@ const verify2FASchema = z.object({
 router.post('/verify-2fa', async (req, res, next) => {
   try {
     const { twoFactorToken, code } = verify2FASchema.parse(req.body);
-    const session = twoFactorStore.get(twoFactorToken);
-
-    if (!session) {
-      throw new AppError(400, 'Verification session expired. Please sign in again.', 'SESSION_EXPIRED');
-    }
-
-    if (Date.now() > session.expiresAt) {
-      twoFactorStore.delete(twoFactorToken);
-      throw new AppError(400, 'Verification code has expired. Please request a new code.', 'CODE_EXPIRED');
-    }
-
-    if (session.code.trim() !== code.trim()) {
-      throw new AppError(400, 'Invalid verification code. Please check your email and try again.', 'INVALID_CODE');
-    }
-
-    // Code matches! Clear the OTP session
-    twoFactorStore.delete(twoFactorToken);
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      userId: string;
+      email: string;
+      otpHash: string;
+    }>(twoFactorToken, '2FA', code);
 
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
@@ -320,30 +390,23 @@ router.post('/verify-2fa', async (req, res, next) => {
       throw new AppError(401, 'User account is inactive or not found', 'INACTIVE_USER');
     }
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
+    const token = signAuthToken(user);
 
-    const token = jwt.sign(
-      {
+    await Promise.all([
+      prisma.user.update({
+        where: { id: user.id },
+        data: { lastLoginAt: new Date() },
+      }),
+      logAudit({
         userId: user.id,
-        role: user.role.name,
-        departmentId: user.departmentId,
-      },
-      env.JWT_SECRET,
-      { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
-    );
-
-    await logAudit({
-      userId: user.id,
-      action: 'USER_LOGIN',
-      entityType: 'User',
-      entityId: user.id,
-      ipAddress: req.ip,
-      terminalLevel: 'OK',
-      terminalMessage: `2FA Verified. ${user.role.name} authenticated: ${user.email}`,
-    });
+        action: 'USER_LOGIN',
+        entityType: 'User',
+        entityId: user.id,
+        ipAddress: req.ip,
+        terminalLevel: 'OK',
+        terminalMessage: `2FA Verified. ${user.role.name} authenticated: ${user.email}`,
+      }),
+    ]);
 
     res.json({
       success: true,
@@ -372,23 +435,29 @@ const resend2FASchema = z.object({
 router.post('/resend-2fa', async (req, res, next) => {
   try {
     const { twoFactorToken } = resend2FASchema.parse(req.body);
-    const session = twoFactorStore.get(twoFactorToken);
-
-    if (!session) {
-      throw new AppError(400, 'Verification session expired. Please sign in again.', 'SESSION_EXPIRED');
-    }
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      userId: string;
+      email: string;
+      otpHash: string;
+    }>(twoFactorToken, '2FA');
 
     const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    session.code = newOtp;
-    session.expiresAt = Date.now() + 10 * 60 * 1000;
+    const target = session.email;
+    const nextToken = signChallengeToken(
+      { purpose: '2FA', userId: session.userId, email: target },
+      newOtp
+    );
 
-    const target = session.userEmail || session.email;
     await sendVerificationEmail(target, target, newOtp);
     console.log(`✉️ Resent 2FA code to ${target} (Code: ${newOtp})`);
 
     res.json({
       success: true,
-      data: { message: `New verification code sent to ${target}` },
+      data: {
+        twoFactorToken: nextToken,
+        message: `New verification code sent to ${target}`,
+      },
     });
   } catch (err) {
     next(err);
@@ -402,22 +471,28 @@ const resendRegistrationSchema = z.object({
 router.post('/resend-registration-otp', async (req, res, next) => {
   try {
     const { registerToken } = resendRegistrationSchema.parse(req.body);
-    const session = registrationStore.get(registerToken);
-
-    if (!session) {
-      throw new AppError(400, 'Registration session expired. Please fill out the registration form again.', 'SESSION_EXPIRED');
-    }
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      email: string;
+      data: RegistrationData;
+      otpHash: string;
+    }>(registerToken, 'REGISTER');
 
     const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    session.code = newOtp;
-    session.expiresAt = Date.now() + 10 * 60 * 1000;
+    const nextToken = signChallengeToken(
+      { purpose: 'REGISTER', email: session.data.email, data: session.data },
+      newOtp
+    );
 
     await sendRegistrationEmail(session.data, newOtp);
     console.log(`✉️ Resent registration OTP directly to ${session.data.email} (Code: ${newOtp})`);
 
     res.json({
       success: true,
-      data: { message: `New verification code sent to ${session.data.email}` },
+      data: {
+        registerToken: nextToken,
+        message: `New verification code sent to ${session.data.email}`,
+      },
     });
   } catch (err) {
     next(err);
@@ -446,41 +521,36 @@ router.post('/register', async (req, res, next) => {
     const normalizedEmail = body.email.toLowerCase().trim();
     const normalizedUsn = body.usn.toUpperCase().trim();
 
-    // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-    if (existingUser) {
-      throw new AppError(400, 'An account with this email already exists. Please sign in instead.', 'EMAIL_EXISTS');
-    }
+    // Check if user or student already exists in parallel
+    const [existingUser, existingStudent, passwordHash] = await Promise.all([
+      prisma.user.findUnique({ where: { email: normalizedEmail } }),
+      prisma.student.findUnique({ where: { usn: normalizedUsn } }),
+      bcrypt.hash(body.password, 10),
+    ]);
 
-    const existingStudent = await prisma.student.findUnique({
-      where: { usn: normalizedUsn },
-    });
+    if (existingUser) {
+      throw new AppError(400, 'An account with this email already exists. Please login instead.', 'EMAIL_EXISTS');
+    }
     if (existingStudent) {
       throw new AppError(400, 'A student profile with this USN already exists.', 'USN_EXISTS');
     }
 
     // Generate 6-digit OTP for registration verification
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const registerToken = crypto.randomUUID();
     const targetEmail = normalizedEmail;
-
-    registrationStore.set(registerToken, {
-      data: {
-        ...body,
-        email: normalizedEmail,
-        usn: normalizedUsn,
-      },
-      code: otp,
-      expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
-    });
+    const regData: RegistrationData = {
+      ...body,
+      email: normalizedEmail,
+      usn: normalizedUsn,
+      password: passwordHash, // store already-hashed password in signed token
+    };
+    const registerToken = signChallengeToken(
+      { purpose: 'REGISTER', email: targetEmail, data: regData },
+      otp
+    );
 
     try {
-      await sendRegistrationEmail(
-        { ...body, email: normalizedEmail, usn: normalizedUsn },
-        otp
-      );
+      await sendRegistrationEmail(regData, otp);
       console.log(`✉️ Student Registration OTP sent directly to registered email: ${targetEmail} (Code: ${otp})`);
     } catch (mailErr: any) {
       console.error('Failed to send registration email:', mailErr?.message || mailErr);
@@ -509,59 +579,52 @@ const verifyRegistrationSchema = z.object({
 router.post('/verify-registration', async (req, res, next) => {
   try {
     const { registerToken, code } = verifyRegistrationSchema.parse(req.body);
-    const session = registrationStore.get(registerToken);
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      email: string;
+      data: RegistrationData;
+      otpHash: string;
+    }>(registerToken, 'REGISTER', code);
 
-    if (!session) {
-      throw new AppError(400, 'Registration session expired. Please fill out the registration form again.', 'SESSION_EXPIRED');
-    }
-
-    if (Date.now() > session.expiresAt) {
-      registrationStore.delete(registerToken);
-      throw new AppError(400, 'Verification code has expired. Please register again.', 'CODE_EXPIRED');
-    }
-
-    if (session.code.trim() !== code.trim()) {
-      throw new AppError(400, 'Invalid verification code. Please check your email and try again.', 'INVALID_CODE');
-    }
-
-    // Code verified! Save the student into Neon PostgreSQL database
     const { data } = session;
-    registrationStore.delete(registerToken);
 
-    // Hash password
-    const passwordHash = await bcrypt.hash(data.password, 10);
+    // Guard against duplicate verification retries
+    const existingUser = await prisma.user.findUnique({ where: { email: data.email } });
+    if (existingUser) {
+      throw new AppError(400, 'Account already verified and registered. Please login.', 'EMAIL_EXISTS');
+    }
 
-    // Ensure role exists
-    const studentRole = await prisma.role.upsert({
-      where: { name: RoleName.STUDENT },
-      update: {},
-      create: { name: RoleName.STUDENT, description: 'Enrolled College Student' },
-    });
-
-    // Find or create Department
+    const passwordHash = data.password.startsWith('$2') ? data.password : await bcrypt.hash(data.password, 10);
     const deptCode = data.branch.toUpperCase().trim();
-    const dept = await prisma.department.upsert({
-      where: { code: deptCode },
-      update: {},
-      create: {
-        code: deptCode,
-        name: `${deptCode} Department`,
-        building: 'Academic Block',
-      },
-    });
 
-    // Find or create Semester
-    const sem = await prisma.semester.upsert({
-      where: { label: `Semester ${data.semester}` },
-      update: {},
-      create: {
-        number: data.semester,
-        label: `Semester ${data.semester}`,
-        startDate: new Date(new Date().getFullYear(), 0, 1),
-        endDate: new Date(new Date().getFullYear(), 5, 30),
-        isCurrent: true,
-      },
-    });
+    // Ensure role, department, and semester exist in parallel
+    const [studentRole, dept, sem] = await Promise.all([
+      prisma.role.upsert({
+        where: { name: RoleName.STUDENT },
+        update: {},
+        create: { name: RoleName.STUDENT, description: 'Enrolled College Student' },
+      }),
+      prisma.department.upsert({
+        where: { code: deptCode },
+        update: {},
+        create: {
+          code: deptCode,
+          name: `${deptCode} Department`,
+          building: 'Academic Block',
+        },
+      }),
+      prisma.semester.upsert({
+        where: { label: `Semester ${data.semester}` },
+        update: {},
+        create: {
+          number: data.semester,
+          label: `Semester ${data.semester}`,
+          startDate: new Date(new Date().getFullYear(), 0, 1),
+          endDate: new Date(new Date().getFullYear(), 5, 30),
+          isCurrent: true,
+        },
+      }),
+    ]);
 
     // Find or create Section
     const sectionName = `${deptCode}-${data.semester}${data.section.toUpperCase().trim()}`;
@@ -616,23 +679,24 @@ router.post('/verify-registration', async (req, res, next) => {
       },
     });
 
-    // Register initial device
-    await prisma.studentDevice.create({
-      data: {
-        studentId: student.id,
-        deviceFingerprint: data.deviceFingerprint || `dev-${data.usn.toLowerCase()}`,
-        deviceLabel: `${data.name.split(' ')[0]}'s Smartphone`,
-        platform: 'Android / iOS Mobile',
-        status: DeviceStatus.ACTIVE,
-        isPrimary: true,
-        lastSeenIp: req.ip ?? '10.20.4.15',
-      },
-    });
+    // Register initial device + fetch subjects in parallel
+    const [, existingSubjects] = await Promise.all([
+      prisma.studentDevice.create({
+        data: {
+          studentId: student.id,
+          deviceFingerprint: data.deviceFingerprint || `dev-${data.usn.toLowerCase()}`,
+          deviceLabel: `${data.name.split(' ')[0]}'s Smartphone`,
+          platform: 'Android / iOS Mobile',
+          status: DeviceStatus.ACTIVE,
+          isPrimary: true,
+          lastSeenIp: req.ip ?? '10.20.4.15',
+        },
+      }),
+      prisma.subject.findMany({
+        where: { departmentId: dept.id, semesterId: sem.id },
+      }),
+    ]);
 
-    // Auto-enroll in existing subjects for this department/semester
-    const existingSubjects = await prisma.subject.findMany({
-      where: { departmentId: dept.id, semesterId: sem.id },
-    });
     if (existingSubjects.length > 0) {
       await prisma.enrollment.createMany({
         data: existingSubjects.map((s) => ({
@@ -644,17 +708,11 @@ router.post('/verify-registration', async (req, res, next) => {
       });
     }
 
-    // Sign JWT
-    const token = jwt.sign(
-      {
-        userId: user.id,
-        role: user.role.name,
-        departmentId: user.departmentId,
-        studentId: student.id,
-      },
-      env.JWT_SECRET,
-      { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
-    );
+    const token = signAuthToken({
+      ...user,
+      studentProfile: { id: student.id },
+      facultyProfile: null,
+    });
 
     await logAudit({
       userId: user.id,
@@ -678,6 +736,143 @@ router.post('/verify-registration', async (req, res, next) => {
           department: user.department,
           student,
         },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// FORGOT PASSWORD & RECOVERY FLOW
+// ==========================================
+
+const forgotPasswordSchema = z.object({
+  email: z.string().email('Please enter a valid email address'),
+});
+
+router.post('/forgot-password', loginLimiter, async (req, res, next) => {
+  try {
+    const { email } = forgotPasswordSchema.parse(req.body);
+    const normalizedEmail = email.toLowerCase().trim();
+
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true, email: true, fullName: true, isActive: true },
+    });
+
+    if (!user || !user.isActive) {
+      throw new AppError(404, 'No active account found with this email address.', 'USER_NOT_FOUND');
+    }
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const resetToken = signChallengeToken(
+      { purpose: 'RESET_PASSWORD', userId: user.id, email: user.email },
+      otp
+    );
+
+    await sendPasswordResetEmail(user.email, user.fullName, otp);
+
+    await logAudit({
+      userId: user.id,
+      action: 'PASSWORD_RESET_REQUESTED',
+      entityType: 'User',
+      entityId: user.id,
+      ipAddress: req.ip,
+      terminalLevel: 'INFO',
+      terminalMessage: `Password reset verification code sent to ${user.email}`,
+    });
+
+    res.json({
+      success: true,
+      data: {
+        resetToken,
+        email: user.email,
+        message: `A 6-digit password reset code has been sent to ${user.email}.`,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const resendResetSchema = z.object({
+  resetToken: z.string().min(10),
+});
+
+router.post('/resend-reset-otp', async (req, res, next) => {
+  try {
+    const { resetToken } = resendResetSchema.parse(req.body);
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      userId: string;
+      email: string;
+      otpHash: string;
+    }>(resetToken, 'RESET_PASSWORD');
+
+    const user = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { fullName: true, email: true },
+    });
+
+    const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    const nextToken = signChallengeToken(
+      { purpose: 'RESET_PASSWORD', userId: session.userId, email: session.email },
+      newOtp
+    );
+
+    await sendPasswordResetEmail(session.email, user?.fullName || 'RYMEC Member', newOtp);
+
+    res.json({
+      success: true,
+      data: {
+        resetToken: nextToken,
+        message: `A new password reset code was sent to ${session.email}.`,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const resetPasswordSchema = z.object({
+  resetToken: z.string().min(10),
+  code: z.string().min(6).max(8),
+  newPassword: z.string().min(6, 'Password must be at least 6 characters'),
+});
+
+router.post('/reset-password', async (req, res, next) => {
+  try {
+    const { resetToken, code, newPassword } = resetPasswordSchema.parse(req.body);
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      userId: string;
+      email: string;
+      otpHash: string;
+    }>(resetToken, 'RESET_PASSWORD', code);
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+
+    await Promise.all([
+      prisma.user.update({
+        where: { id: session.userId },
+        data: { passwordHash },
+      }),
+      logAudit({
+        userId: session.userId,
+        action: 'PASSWORD_RESET_COMPLETED',
+        entityType: 'User',
+        entityId: session.userId,
+        ipAddress: req.ip,
+        terminalLevel: 'OK',
+        terminalMessage: `Password successfully reset for ${session.email}`,
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        message: 'Password updated successfully! You can now login with your new password.',
       },
     });
   } catch (err) {
