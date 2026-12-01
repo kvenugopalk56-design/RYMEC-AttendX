@@ -19,27 +19,75 @@ import { ClayMetricCard } from '../components/ui/ClayMetricCard';
 import { StatusChip } from '../components/ui/StatusChip';
 import { LiveApprovalCenter } from '../components/faculty/LiveApprovalCenter';
 import { IntegrityDisciplinaryMonitor } from '../components/monitoring/IntegrityDisciplinaryMonitor';
-import { TerminalActivityFeed } from '../components/monitoring/TerminalActivityFeed';
 import { ClassSessionItem } from '../types';
 
+const VTU_BRANCH_OPTIONS = [
+  { code: 'CSE', name: 'Computer Science & Engineering' },
+  { code: 'ISE', name: 'Information Science & Engineering' },
+  { code: 'AIDS', name: 'AI & Data Science' },
+  { code: 'ECE', name: 'Electronics & Communication' },
+  { code: 'EEE', name: 'Electrical & Electronics' },
+  { code: 'MECH', name: 'Mechanical Engineering' },
+  { code: 'CIVIL', name: 'Civil Engineering' },
+];
+const VTU_SEMESTERS = [1, 2, 3, 4, 5, 6, 7, 8];
+const VTU_SECTIONS = ['A', 'B', 'C', 'D'];
+
 interface MetadataLite {
-  subjects: Array<{ id: string; code: string; name: string }>;
-  sections: Array<{ id: string; name: string; roomDefault?: string | null }>;
+  departments: Array<{ id: string; code: string; name: string }>;
+  semesters: Array<{ id: string; number: number; label: string }>;
+  subjects: Array<{
+    id: string;
+    code: string;
+    name: string;
+    scheme?: string;
+    departmentId: string;
+    semesterId: string;
+    department?: { code: string };
+    semester?: { number: number; label: string };
+  }>;
+  sections: Array<{
+    id: string;
+    name: string;
+    departmentId: string;
+    semesterId: string;
+    roomDefault?: string | null;
+    department?: { code: string };
+    semester?: { number: number; label: string };
+    _count?: { students: number };
+  }>;
+  students: Array<{
+    id: string;
+    usn: string;
+    accommodation?: string | null;
+    departmentId: string;
+    sectionId: string;
+    department: { code: string };
+    section: { id: string; name: string; semesterId: string; semester?: { number: number } };
+    user: { id: string; fullName: string; email: string; isActive: boolean };
+  }>;
 }
 
 export function FacultyDashboard() {
-  const { user, terminalLogs, pushToast } = useAuth();
+  const { user, pushToast } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
   const [sessions, setSessions] = useState<ClassSessionItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<MetadataLite | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Start New Class Session form state (Branch, Sem, Section -> VTU Subject + Classroom)
   const [showNewSession, setShowNewSession] = useState(false);
+  const [newBranch, setNewBranch] = useState('CSE');
+  const [newSemester, setNewSemester] = useState(5);
+  const [newSecLetter, setNewSecLetter] = useState('A');
   const [newSubjId, setNewSubjId] = useState('');
-  const [newSecId, setNewSecId] = useState('');
   const [newRoom, setNewRoom] = useState('AB-304');
   const [newTopic, setNewTopic] = useState('');
+
+  // Section Directory filter state
+  const [dirBranchFilter, setDirBranchFilter] = useState<string>('ALL');
+  const [dirSemFilter, setDirSemFilter] = useState<string>('ALL');
 
   const loadData = useCallback(async () => {
     try {
@@ -49,8 +97,9 @@ export function FacultyDashboard() {
       ]);
       setSessions(sessList);
       setMetadata(meta);
-      setNewSubjId((prev) => prev || meta.subjects[0]?.id || '');
-      setNewSecId((prev) => prev || meta.sections[0]?.id || '');
+
+      const defaultBranch = user?.department?.code || meta.departments[0]?.code || 'CSE';
+      setNewBranch((prev) => prev || defaultBranch);
 
       const preferred =
         sessList.find((s) => s.status === 'VERIFICATION_OPEN' || s.status === 'ACTIVE') ??
@@ -62,11 +111,34 @@ export function FacultyDashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user?.department?.code]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Filter VTU subjects dynamically matching chosen Branch + Semester
+  const matchingVtuSubjects = React.useMemo(() => {
+    if (!metadata) return [];
+    const filtered = metadata.subjects.filter((sub) => {
+      const bCode = sub.department?.code || metadata.departments.find((d) => d.id === sub.departmentId)?.code;
+      const sNum = sub.semester?.number || metadata.semesters.find((s) => s.id === sub.semesterId)?.number;
+      return bCode === newBranch && sNum === newSemester;
+    });
+    return filtered.length > 0 ? filtered : metadata.subjects;
+  }, [metadata, newBranch, newSemester]);
+
+  useEffect(() => {
+    if (matchingVtuSubjects.length > 0 && !matchingVtuSubjects.some((s) => s.id === newSubjId)) {
+      setNewSubjId(matchingVtuSubjects[0].id);
+    }
+  }, [matchingVtuSubjects, newSubjId]);
+
+  const selectedSectionCode = `${newBranch}-${newSemester}${newSecLetter}`;
+  const selectedSectionStudentsCount = React.useMemo(() => {
+    if (!metadata) return 0;
+    return metadata.students.filter((st) => st.section.name === selectedSectionCode).length;
+  }, [metadata, selectedSectionCode]);
 
   const handleStartAndOpen = async (sessionId: string) => {
     try {
@@ -90,7 +162,9 @@ export function FacultyDashboard() {
         method: 'POST',
         body: JSON.stringify({
           subjectId: newSubjId,
-          sectionId: newSecId,
+          branch: newBranch,
+          semester: newSemester,
+          section: newSecLetter,
           room: newRoom,
           topic: newTopic || undefined,
           openInFinalWindowNow: true,
@@ -102,8 +176,8 @@ export function FacultyDashboard() {
       setActiveTab('approval');
       await loadData();
       pushToast({
-        title: 'Live Session Started',
-        message: 'Ready to generate dynamic 6-char attendance code.',
+        title: `Live Session Started (${selectedSectionCode})`,
+        message: `Classroom ${newRoom} ready. Click Generate Code to open attendance.`,
         variant: 'success',
       });
     } catch (err) {
@@ -187,59 +261,197 @@ export function FacultyDashboard() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 xl:grid-cols-[1.2fr_0.8fr] gap-5">
+                <div className="grid grid-cols-1 xl:grid-cols-[1.1fr_0.9fr] gap-5">
                   <div className="liquid-glass rounded-2xl p-5 space-y-3">
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Today&apos;s & Upcoming Sessions
+                      Class Sessions
                     </h3>
-                    {sessions.slice(0, 6).map((s) => (
-                      <div
-                        key={s.id}
-                        className="rounded-xl p-4 bg-slate-900/5 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-3"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-blue-500">
-                              {s.subject.code}
-                            </span>
-                            <span className="font-mono text-xs text-slate-400">
-                              {s.section.name} • {s.room}
-                            </span>
-                            <StatusChip status={s.status} />
-                          </div>
-                          <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
-                            {s.subject.name}
-                          </p>
-                          {s.topic && <p className="text-xs text-slate-500">{s.topic}</p>}
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          {s.status === 'SCHEDULED' ? (
-                            <button
-                              type="button"
-                              onClick={() => handleStartAndOpen(s.id)}
-                              className="neu-btn px-3.5 py-2 text-xs bg-emerald-600 text-white flex items-center gap-1.5"
-                            >
-                              <Play className="h-3.5 w-3.5" /> Start & Open Center
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedSessionId(s.id);
-                                setActiveTab('approval');
-                              }}
-                              className="neu-btn px-3.5 py-2 text-xs bg-blue-600 text-white"
-                            >
-                              Open Approval Center
-                            </button>
-                          )}
-                        </div>
+                    {sessions.length === 0 ? (
+                      <div className="rounded-xl p-6 bg-slate-900/5 dark:bg-white/5 border border-dashed border-slate-300/60 dark:border-white/10 text-center space-y-2">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          No class sessions launched yet. Select Branch, Semester, Section, VTU Subject & Classroom to begin.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setShowNewSession(true)}
+                          className="neu-btn px-4 py-2 text-xs bg-blue-600 text-white inline-flex items-center gap-1.5"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Start New Class Session
+                        </button>
                       </div>
-                    ))}
+                    ) : (
+                      sessions.slice(0, 6).map((s) => (
+                        <div
+                          key={s.id}
+                          className="rounded-xl p-4 bg-slate-900/5 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-blue-500">
+                                {s.subject.code}
+                              </span>
+                              <span className="font-mono text-xs text-slate-400">
+                                {s.section.name} • Room {s.room}
+                              </span>
+                              <StatusChip status={s.status} />
+                            </div>
+                            <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
+                              {s.subject.name}
+                            </p>
+                            {s.topic && <p className="text-xs text-slate-500">{s.topic}</p>}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {s.status === 'SCHEDULED' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleStartAndOpen(s.id)}
+                                className="neu-btn px-3.5 py-2 text-xs bg-emerald-600 text-white flex items-center gap-1.5"
+                              >
+                                <Play className="h-3.5 w-3.5" /> Start & Open Center
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSessionId(s.id);
+                                  setActiveTab('approval');
+                                }}
+                                className="neu-btn px-3.5 py-2 text-xs bg-blue-600 text-white"
+                              >
+                                Open Approval Center
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
 
-                  <TerminalActivityFeed logs={terminalLogs} />
+                  {/* Collected Students by Section Directory */}
+                  <div className="liquid-glass rounded-2xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          <Users className="h-4 w-4 text-blue-500" />
+                          Registered Students by Section
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Students collected per Branch, Semester & Section
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={dirBranchFilter}
+                          onChange={(e) => setDirBranchFilter(e.target.value)}
+                          className="neu-input py-1 px-2 text-xs"
+                        >
+                          <option value="ALL">All Branches</option>
+                          {VTU_BRANCH_OPTIONS.map((b) => (
+                            <option key={b.code} value={b.code}>
+                              {b.code}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={dirSemFilter}
+                          onChange={(e) => setDirSemFilter(e.target.value)}
+                          className="neu-input py-1 px-2 text-xs"
+                        >
+                          <option value="ALL">All Sems</option>
+                          {VTU_SEMESTERS.map((n) => (
+                            <option key={n} value={String(n)}>
+                              Sem {n}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const students = (metadata?.students || []).filter((st) => {
+                        if (dirBranchFilter !== 'ALL' && st.department.code !== dirBranchFilter) return false;
+                        if (dirSemFilter !== 'ALL' && String(st.section.semester?.number || '') !== dirSemFilter) {
+                          return false;
+                        }
+                        return true;
+                      });
+
+                      if (students.length === 0) {
+                        return (
+                          <div className="rounded-xl p-6 bg-slate-900/5 dark:bg-white/5 border border-dashed border-slate-300/60 dark:border-white/10 text-center text-xs text-slate-500">
+                            No registered students found for this filter yet. Students registering via the portal will automatically appear under their Branch, Semester & Section.
+                          </div>
+                        );
+                      }
+
+                      const grouped = students.reduce<Record<string, typeof students>>((acc, st) => {
+                        const key = st.section.name;
+                        acc[key] = acc[key] || [];
+                        acc[key].push(st);
+                        return acc;
+                      }, {});
+
+                      return (
+                        <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                          {Object.entries(grouped).map(([secName, list]) => {
+                            const sample = list[0];
+                            const secLetter = secName.slice(-1);
+                            const semNum = sample.section.semester?.number || 5;
+                            return (
+                              <div
+                                key={secName}
+                                className="rounded-xl p-3 bg-slate-900/5 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 space-y-2"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono text-xs font-bold text-blue-500 px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/20">
+                                      {secName}
+                                    </span>
+                                    <span className="text-[11px] text-slate-500 font-semibold">
+                                      {list.length} Registered Student{list.length === 1 ? '' : 's'}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNewBranch(sample.department.code);
+                                      setNewSemester(semNum);
+                                      if (VTU_SECTIONS.includes(secLetter)) setNewSecLetter(secLetter);
+                                      setShowNewSession(true);
+                                    }}
+                                    className="text-[11px] font-semibold text-blue-500 hover:underline"
+                                  >
+                                    + Start Class
+                                  </button>
+                                </div>
+                                <div className="space-y-1.5">
+                                  {list.map((st) => (
+                                    <div
+                                      key={st.id}
+                                      className="flex items-center justify-between text-xs py-1 px-2 rounded-lg bg-white/60 dark:bg-slate-950/40"
+                                    >
+                                      <div>
+                                        <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                                          {st.usn}
+                                        </span>
+                                        <span className="ml-2 font-medium text-slate-700 dark:text-slate-300">
+                                          {st.user.fullName}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-violet-500/10 text-violet-500 border border-violet-500/20">
+                                        {st.accommodation || 'Day Scholar'}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
                 </div>
               </div>
             )}
@@ -347,58 +559,116 @@ export function FacultyDashboard() {
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateSession}
-            className="liquid-glass-elevated rounded-2xl p-6 max-w-md w-full space-y-4"
+            className="liquid-glass-elevated rounded-2xl p-6 max-w-lg w-full space-y-4"
           >
-            <h4 className="text-base font-bold">Start New Class Session</h4>
             <div>
-              <label className="text-xs font-semibold text-slate-500">Subject</label>
+              <h4 className="text-base font-bold">Start New Class Session</h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Select Branch, Semester, Section, VTU Scheme Subject & Classroom Number
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Branch</label>
+                <select
+                  value={newBranch}
+                  onChange={(e) => setNewBranch(e.target.value)}
+                  className="neu-input w-full mt-1 text-xs"
+                >
+                  {VTU_BRANCH_OPTIONS.map((b) => (
+                    <option key={b.code} value={b.code}>
+                      {b.code}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Semester</label>
+                <select
+                  value={newSemester}
+                  onChange={(e) => setNewSemester(Number(e.target.value))}
+                  className="neu-input w-full mt-1 text-xs"
+                >
+                  {VTU_SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      Sem {sem}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Section</label>
+                <select
+                  value={newSecLetter}
+                  onChange={(e) => setNewSecLetter(e.target.value)}
+                  className="neu-input w-full mt-1 text-xs"
+                >
+                  {VTU_SECTIONS.map((sec) => {
+                    const code = `${newBranch}-${newSemester}${sec}`;
+                    const cnt = metadata.students.filter((st) => st.section.name === code).length;
+                    return (
+                      <option key={sec} value={sec}>
+                        Sec {sec} ({cnt})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+
+            <div className="rounded-xl px-3 py-2 bg-blue-500/10 border border-blue-500/20 flex items-center justify-between text-xs">
+              <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                Target Section: {selectedSectionCode}
+              </span>
+              <span className="text-slate-600 dark:text-slate-300 font-semibold">
+                {selectedSectionStudentsCount} Registered Student{selectedSectionStudentsCount === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-500">
+                VTU Scheme Subject ({newBranch} • Sem {newSemester})
+              </label>
               <select
                 value={newSubjId}
                 onChange={(e) => setNewSubjId(e.target.value)}
-                className="neu-input w-full mt-1"
-              >
-                {metadata.subjects.map((sub) => (
-                  <option key={sub.id} value={sub.id}>
-                    {sub.code} — {sub.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-500">Section</label>
-              <select
-                value={newSecId}
-                onChange={(e) => setNewSecId(e.target.value)}
-                className="neu-input w-full mt-1"
-              >
-                {metadata.sections.map((sec) => (
-                  <option key={sec.id} value={sec.id}>
-                    {sec.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-500">Classroom</label>
-              <input
-                type="text"
                 required
-                value={newRoom}
-                onChange={(e) => setNewRoom(e.target.value)}
-                className="neu-input w-full mt-1"
-              />
+                className="neu-input w-full mt-1 text-xs"
+              >
+                {matchingVtuSubjects.map((sub) => (
+                  <option key={sub.id} value={sub.id}>
+                    {sub.code} — {sub.name} ({sub.scheme || 'VTU 2022'})
+                  </option>
+                ))}
+              </select>
             </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-500">Lecture Topic</label>
-              <input
-                type="text"
-                value={newTopic}
-                onChange={(e) => setNewTopic(e.target.value)}
-                placeholder="e.g. Gradient Descent & Regularization"
-                className="neu-input w-full mt-1"
-              />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Classroom Number</label>
+                <input
+                  type="text"
+                  required
+                  value={newRoom}
+                  onChange={(e) => setNewRoom(e.target.value)}
+                  placeholder="e.g. AB-304"
+                  className="neu-input w-full mt-1 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Lecture Topic (Optional)</label>
+                <input
+                  type="text"
+                  value={newTopic}
+                  onChange={(e) => setNewTopic(e.target.value)}
+                  placeholder="e.g. Module 1 Overview"
+                  className="neu-input w-full mt-1 text-xs"
+                />
+              </div>
             </div>
-            <div className="flex justify-end gap-2">
+
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setShowNewSession(false)}
@@ -408,6 +678,7 @@ export function FacultyDashboard() {
               </button>
               <button
                 type="submit"
+                disabled={!newSubjId || !newRoom.trim()}
                 className="neu-btn px-4 py-2 text-xs bg-blue-600 text-white"
               >
                 Launch Session

@@ -52,13 +52,8 @@ router.get('/', requireAuth, async (req, res, next) => {
     if (role === RoleName.FACULTY && facultyId) {
       whereClause = { facultyId };
     } else if (role === RoleName.STUDENT && studentId) {
-      const enrollments = await prisma.enrollment.findMany({
-        where: { studentId, isActive: true },
-        select: { subjectId: true },
-      });
       const student = await prisma.student.findUnique({ where: { id: studentId }, select: { sectionId: true } });
       whereClause = {
-        subjectId: { in: enrollments.map((e) => e.subjectId) },
         sectionId: student?.sectionId,
       };
     } else if (role === RoleName.DEPT_ADMIN && departmentId) {
@@ -99,7 +94,10 @@ router.get('/', requireAuth, async (req, res, next) => {
 
 const createSessionSchema = z.object({
   subjectId: z.string().min(1),
-  sectionId: z.string().min(1),
+  sectionId: z.string().optional(),
+  branch: z.string().optional(),
+  semester: z.coerce.number().min(1).max(8).optional(),
+  section: z.string().optional(),
   room: z.string().min(1),
   topic: z.string().optional(),
   durationMinutes: z.coerce.number().min(15).max(180).default(60),
@@ -118,6 +116,53 @@ router.post(
       const subject = await prisma.subject.findUnique({ where: { id: body.subjectId } });
       if (!subject) throw new AppError(404, 'Subject not found', 'NOT_FOUND');
 
+      let resolvedSectionId = body.sectionId;
+      if (!resolvedSectionId && body.branch && body.semester && body.section) {
+        const branchCode = body.branch.toUpperCase().trim();
+        const secLetter = body.section.toUpperCase().trim();
+        const [dept, sem] = await Promise.all([
+          prisma.department.upsert({
+            where: { code: branchCode },
+            update: {},
+            create: { code: branchCode, name: `${branchCode} Engineering`, building: 'Academic Block' },
+          }),
+          prisma.semester.upsert({
+            where: { label: `Semester ${body.semester}` },
+            update: {},
+            create: {
+              number: body.semester,
+              label: `Semester ${body.semester}`,
+              startDate: new Date(new Date().getFullYear(), 0, 1),
+              endDate: new Date(new Date().getFullYear(), 11, 31),
+              isCurrent: true,
+            },
+          }),
+        ]);
+
+        const sectionName = `${branchCode}-${body.semester}${secLetter}`;
+        const secRecord = await prisma.section.upsert({
+          where: {
+            name_departmentId_semesterId: {
+              name: sectionName,
+              departmentId: dept.id,
+              semesterId: sem.id,
+            },
+          },
+          update: {},
+          create: {
+            name: sectionName,
+            departmentId: dept.id,
+            semesterId: sem.id,
+            roomDefault: body.room,
+          },
+        });
+        resolvedSectionId = secRecord.id;
+      }
+
+      if (!resolvedSectionId) {
+        throw new AppError(400, 'Please select Branch, Semester, and Section', 'SECTION_REQUIRED');
+      }
+
       const facultyId = req.user!.facultyId ?? subject.primaryFacultyId;
       if (!facultyId) {
         throw new AppError(400, 'No faculty profile associated with this session', 'INVALID_FACULTY');
@@ -130,11 +175,17 @@ router.post(
       const scheduledEnd = new Date(scheduledStart.getTime() + body.durationMinutes * 60 * 1000);
       const verificationOpensAt = new Date(scheduledEnd.getTime() - 10 * 60 * 1000);
 
+      // Auto-collect & enroll all registered students belonging to this section
+      const sectionStudents = await prisma.student.findMany({
+        where: { sectionId: resolvedSectionId },
+        select: { id: true },
+      });
+
       const session = await prisma.classSession.create({
         data: {
           subjectId: body.subjectId,
           facultyId,
-          sectionId: body.sectionId,
+          sectionId: resolvedSectionId,
           sessionDate: now,
           scheduledStart,
           scheduledEnd,
@@ -151,6 +202,17 @@ router.post(
           section: true,
         },
       });
+
+      if (sectionStudents.length > 0) {
+        await prisma.enrollment.createMany({
+          data: sectionStudents.map((st) => ({
+            studentId: st.id,
+            subjectId: body.subjectId,
+            isActive: true,
+          })),
+          skipDuplicates: true,
+        });
+      }
 
       await logAudit({
         userId: req.user!.userId,
@@ -475,12 +537,15 @@ router.post(
         throw new AppError(400, 'Attendance verification is not currently open for this session', 'WINDOW_CLOSED');
       }
 
-      const enrolled = await prisma.enrollment.findUnique({
-        where: { studentId_subjectId: { studentId, subjectId: session.subjectId } },
-      });
-      if (!enrolled || !enrolled.isActive || student.sectionId !== session.sectionId) {
-        throw new AppError(403, 'You are not enrolled in this class section', 'NOT_ENROLLED');
+      if (student.sectionId !== session.sectionId) {
+        throw new AppError(403, 'You are not registered in this class section', 'NOT_ENROLLED');
       }
+
+      await prisma.enrollment.upsert({
+        where: { studentId_subjectId: { studentId, subjectId: session.subjectId } },
+        update: { isActive: true },
+        create: { studentId, subjectId: session.subjectId, isActive: true },
+      });
 
       // Duplicate submission protection
       const existingReq = await prisma.attendanceRequest.findUnique({
@@ -737,22 +802,14 @@ router.get(
 
       if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
 
-      const [enrollments, requests, records, entryLogs, proxyAlerts, priorIncidents] = await Promise.all([
-        prisma.enrollment.findMany({
-          where: {
-            subjectId: session.subjectId,
-            isActive: true,
-            student: { sectionId: session.sectionId },
-          },
+      const [sectionStudents, requests, records, entryLogs, proxyAlerts, priorIncidents] = await Promise.all([
+        prisma.student.findMany({
+          where: { sectionId: session.sectionId },
           include: {
-            student: {
-              include: {
-                user: { select: { id: true, fullName: true, email: true } },
-                devices: { where: { status: DeviceStatus.ACTIVE } },
-              },
-            },
+            user: { select: { id: true, fullName: true, email: true } },
+            devices: { where: { status: DeviceStatus.ACTIVE } },
           },
-          orderBy: { student: { usn: 'asc' } },
+          orderBy: { usn: 'asc' },
         }),
         prisma.attendanceRequest.findMany({ where: { sessionId: session.id } }),
         prisma.attendanceRecord.findMany({ where: { sessionId: session.id } }),
@@ -787,8 +844,7 @@ router.get(
         priorMap.set(inc.studentId, (priorMap.get(inc.studentId) ?? 0) + 1);
       }
 
-      const roster = enrollments.map((en) => {
-        const st = en.student;
+      const roster = sectionStudents.map((st) => {
         const reqRow = reqMap.get(st.id) ?? null;
         const recRow = recMap.get(st.id) ?? null;
         const entries = entryMap.get(st.id) ?? [];

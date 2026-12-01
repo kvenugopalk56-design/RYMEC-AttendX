@@ -10,6 +10,7 @@ import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { AppError, requireAuth } from '../middleware/auth';
 import { logAudit } from '../services/auditService';
+import { invalidateMetadataCache } from './adminRoutes';
 
 const router = Router();
 
@@ -723,6 +724,8 @@ router.post('/verify-registration', async (req, res, next) => {
       terminalLevel: 'OK',
       terminalMessage: `New student registered: ${data.name} (${data.usn}, ${data.accommodation})`,
     });
+
+    invalidateMetadataCache();
 
     res.status(201).json({
       success: true,

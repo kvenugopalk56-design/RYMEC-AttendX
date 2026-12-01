@@ -1,23 +1,54 @@
-import {
-  PrismaClient,
-  RoleName,
-  SessionStatus,
-  AttendanceStatus,
-  RequestStatus,
-  IncidentStatus,
-  EscalationLevel,
-  AppealStatus,
-  AlertSeverity,
-  DeviceStatus,
-} from '@prisma/client';
+import { PrismaClient, RoleName } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
+import { VTU_BRANCHES, VTU_SECTIONS, VTU_SUBJECTS } from './vtuCurriculum';
+
+const DEMO_STUDENT_EMAILS = [
+  'student@rymec.edu.in',
+  'priya@rymec.edu.in',
+  'rohan.patil@rymec.edu.in',
+  'sneha.reddy@rymec.edu.in',
+  'karthik.bhat@rymec.edu.in',
+  'meera.iyer@rymec.edu.in',
+  'arjun.gowda@rymec.edu.in',
+  'divya.kulkarni@rymec.edu.in',
+  'nikhil.joshi@rymec.edu.in',
+  'anusha.shetty@rymec.edu.in',
+  'siddharth.rao@rymec.edu.in',
+  'tanvi.desai@rymec.edu.in',
+  'varun.verma@rymec.edu.in',
+  'isha.menon@rymec.edu.in',
+];
 
 export async function runSeed(prisma: PrismaClient) {
-  console.log('🌱 Seeding RYMEC AttendX PostgreSQL database...');
+  console.log('🧹 Purging raw demo data and syncing VTU Engineering Scheme...');
 
-  const passwordHash = await bcrypt.hash('AttendX@2026', 10);
+  // 1. Clean all raw demo telemetry, sessions, records, incidents, alerts, and notifications
+  await Promise.all([
+    prisma.attendanceRecord.deleteMany({}),
+    prisma.attendanceRequest.deleteMany({}),
+    prisma.attendanceEntryLog.deleteMany({}),
+    prisma.attendanceCode.deleteMany({}),
+    prisma.verificationLog.deleteMany({}),
+    prisma.proxyAlert.deleteMany({}),
+    prisma.studentAppeal.deleteMany({}),
+    prisma.attendanceIncident.deleteMany({}),
+    prisma.timetable.deleteMany({}),
+    prisma.notification.deleteMany({}),
+    prisma.auditLog.deleteMany({}),
+  ]);
+  await prisma.classSession.deleteMany({});
 
+  // Remove dummy seeded student accounts (preserve any real self-registered students)
+  await prisma.user.deleteMany({
+    where: { email: { in: DEMO_STUDENT_EMAILS } },
+  });
+
+  // Remove old placeholder demo subjects
+  await prisma.subject.deleteMany({
+    where: { code: { in: ['22CS501', '22CS502', '22CS503', '22CS504'] } },
+  });
+
+  // 2. Ensure Roles
   const roleDefs = [
     { name: RoleName.ADMIN, description: 'Institution Super Administrator' },
     { name: RoleName.DEPT_ADMIN, description: 'Department Administrator / HOD' },
@@ -35,68 +66,114 @@ export async function runSeed(prisma: PrismaClient) {
     roles[r.name] = role.id;
   }
 
-  const cse = await prisma.department.upsert({
-    where: { code: 'CSE' },
-    update: {},
-    create: { code: 'CSE', name: 'Computer Science & Engineering', building: 'Aryabhatta Block' },
-  });
-  const ece = await prisma.department.upsert({
-    where: { code: 'ECE' },
-    update: {},
-    create: { code: 'ECE', name: 'Electronics & Communication', building: 'Visvesvaraya Block' },
-  });
-  await prisma.department.upsert({
-    where: { code: 'ISE' },
-    update: {},
-    create: { code: 'ISE', name: 'Information Science & Engineering', building: 'Turing Wing' },
+  // 3. Upsert all 7 VTU Engineering Branches & Attendance Policies
+  const deptMap = new Map<string, string>();
+  for (const b of VTU_BRANCHES) {
+    const dept = await prisma.department.upsert({
+      where: { code: b.code },
+      update: { name: b.name, building: b.building },
+      create: { code: b.code, name: b.name, building: b.building },
+    });
+    deptMap.set(b.code, dept.id);
+
+    await prisma.attendancePolicy.upsert({
+      where: { departmentId: dept.id },
+      update: {},
+      create: {
+        departmentId: dept.id,
+        minAttendancePct: 75.0,
+        codeValiditySeconds: 90,
+        finalWindowMinutes: 10,
+        enforceFinalWindow: false,
+        maxDevicesPerStudent: 1,
+        requireDeviceApproval: true,
+        escalateAfterConfirmedCount: 2,
+        autoEmailParentOnWarning: false,
+        allowedWifiSubnets: ['10.20.', '192.168.', '127.0.', '::1'],
+      },
+    });
+  }
+
+  // 4. Upsert Canonical Semesters 1..8 (and migrate any old "Semester 5 (2026-27)" students cleanly)
+  const semMap = new Map<number, string>();
+  const year = new Date().getFullYear();
+  for (let num = 1; num <= 8; num++) {
+    const sem = await prisma.semester.upsert({
+      where: { label: `Semester ${num}` },
+      update: { number: num, isCurrent: true },
+      create: {
+        number: num,
+        label: `Semester ${num}`,
+        startDate: new Date(year, 0, 1),
+        endDate: new Date(year, 11, 31),
+        isCurrent: true,
+      },
+    });
+    semMap.set(num, sem.id);
+  }
+
+  // Migrate any real students on legacy "Semester 5 (2026-27)" sections to canonical "Semester 5"
+  const legacySem = await prisma.semester.findUnique({ where: { label: 'Semester 5 (2026-27)' } });
+  const canonicalSem5Id = semMap.get(5)!;
+  if (legacySem) {
+    const legacySections = await prisma.section.findMany({
+      where: { semesterId: legacySem.id },
+      include: { students: true },
+    });
+    for (const lSec of legacySections) {
+      const targetSec = await prisma.section.upsert({
+        where: {
+          name_departmentId_semesterId: {
+            name: lSec.name,
+            departmentId: lSec.departmentId,
+            semesterId: canonicalSem5Id,
+          },
+        },
+        update: {},
+        create: {
+          name: lSec.name,
+          departmentId: lSec.departmentId,
+          semesterId: canonicalSem5Id,
+          roomDefault: lSec.roomDefault || 'AB-304',
+        },
+      });
+      if (lSec.students.length > 0) {
+        await prisma.student.updateMany({
+          where: { sectionId: lSec.id },
+          data: { sectionId: targetSec.id },
+        });
+      }
+      await prisma.section.delete({ where: { id: lSec.id } });
+    }
+    await prisma.semester.delete({ where: { id: legacySem.id } });
+  }
+
+  // 5. Batch-create Sections (A, B, C, D) for every Branch x Semester (7 x 8 x 4 = 224 sections)
+  const sectionRows: Array<{ name: string; departmentId: string; semesterId: string; roomDefault: string }> = [];
+  for (const b of VTU_BRANCHES) {
+    const departmentId = deptMap.get(b.code)!;
+    for (let semNum = 1; semNum <= 8; semNum++) {
+      const semesterId = semMap.get(semNum)!;
+      for (const secLetter of VTU_SECTIONS) {
+        sectionRows.push({
+          name: `${b.code}-${semNum}${secLetter}`,
+          departmentId,
+          semesterId,
+          roomDefault: `${b.code.slice(0, 2)}-${semNum}0${VTU_SECTIONS.indexOf(secLetter) + 1}`,
+        });
+      }
+    }
+  }
+  await prisma.section.createMany({
+    data: sectionRows,
+    skipDuplicates: true,
   });
 
-  await prisma.attendancePolicy.upsert({
-    where: { departmentId: cse.id },
-    update: {},
-    create: {
-      departmentId: cse.id,
-      minAttendancePct: 75.0,
-      codeValiditySeconds: 90,
-      finalWindowMinutes: 10,
-      enforceFinalWindow: false,
-      maxDevicesPerStudent: 1,
-      requireDeviceApproval: true,
-      escalateAfterConfirmedCount: 2,
-      autoEmailParentOnWarning: false,
-      allowedWifiSubnets: ['10.20.', '192.168.', '127.0.', '::1'],
-    },
-  });
+  // 6. Seed Faculty & Institutional Admin Accounts (no demo OTP required for staff login)
+  const passwordHash = await bcrypt.hash('AttendX@2026', 10);
+  const cseId = deptMap.get('CSE')!;
 
-  const sem5 = await prisma.semester.upsert({
-    where: { label: 'Semester 5 (2026-27)' },
-    update: { isCurrent: true },
-    create: {
-      number: 5,
-      label: 'Semester 5 (2026-27)',
-      startDate: new Date('2026-08-01T00:00:00Z'),
-      endDate: new Date('2026-12-20T00:00:00Z'),
-      isCurrent: true,
-    },
-  });
-
-  const secCse5A = await prisma.section.upsert({
-    where: { name_departmentId_semesterId: { name: 'CSE-5A', departmentId: cse.id, semesterId: sem5.id } },
-    update: {},
-    create: { name: 'CSE-5A', departmentId: cse.id, semesterId: sem5.id, roomDefault: 'AB-304' },
-  });
-  const secCse5B = await prisma.section.upsert({
-    where: { name_departmentId_semesterId: { name: 'CSE-5B', departmentId: cse.id, semesterId: sem5.id } },
-    update: {},
-    create: { name: 'CSE-5B', departmentId: cse.id, semesterId: sem5.id, roomDefault: 'AB-305' },
-  });
-  await prisma.section.upsert({
-    where: { name_departmentId_semesterId: { name: 'ECE-5A', departmentId: ece.id, semesterId: sem5.id } },
-    update: {},
-    create: { name: 'ECE-5A', departmentId: ece.id, semesterId: sem5.id, roomDefault: 'VB-201' },
-  });
-
-  const adminUser = await prisma.user.upsert({
+  await prisma.user.upsert({
     where: { email: 'admin@rymec.edu.in' },
     update: {},
     create: {
@@ -108,7 +185,7 @@ export async function runSeed(prisma: PrismaClient) {
     },
   });
 
-  const deptAdminUser = await prisma.user.upsert({
+  await prisma.user.upsert({
     where: { email: 'hod.cse@rymec.edu.in' },
     update: {},
     create: {
@@ -117,450 +194,82 @@ export async function runSeed(prisma: PrismaClient) {
       fullName: 'Dr. Kavitha Murthy (HOD CSE)',
       phone: '+91-9845000002',
       roleId: roles[RoleName.DEPT_ADMIN],
-      departmentId: cse.id,
+      departmentId: cseId,
     },
   });
 
-  const fac1User = await prisma.user.upsert({
-    where: { email: 'prof.ananya@rymec.edu.in' },
-    update: {},
-    create: {
-      email: 'prof.ananya@rymec.edu.in',
-      passwordHash,
-      fullName: 'Dr. Ananya Rao',
-      phone: '+91-9845000011',
-      roleId: roles[RoleName.FACULTY],
-      departmentId: cse.id,
-    },
-  });
-
-  const fac2User = await prisma.user.upsert({
-    where: { email: 'prof.vikram@rymec.edu.in' },
-    update: {},
-    create: {
-      email: 'prof.vikram@rymec.edu.in',
-      passwordHash,
-      fullName: 'Prof. Vikram Kulkarni',
-      phone: '+91-9845000012',
-      roleId: roles[RoleName.FACULTY],
-      departmentId: cse.id,
-    },
-  });
-
-  const fac1 = await prisma.faculty.upsert({
-    where: { userId: fac1User.id },
-    update: {},
-    create: {
-      userId: fac1User.id,
-      employeeCode: 'RYMEC-FAC-101',
-      departmentId: cse.id,
-      designation: 'Associate Professor',
-    },
-  });
-
-  const fac2 = await prisma.faculty.upsert({
-    where: { userId: fac2User.id },
-    update: {},
-    create: {
-      userId: fac2User.id,
-      employeeCode: 'RYMEC-FAC-102',
-      departmentId: cse.id,
-      designation: 'Assistant Professor',
-    },
-  });
-
-  const subMl = await prisma.subject.upsert({
-    where: { code: '22CS501' },
-    update: {},
-    create: {
-      code: '22CS501',
-      name: 'Machine Learning & Pattern Recognition',
-      credits: 4,
-      departmentId: cse.id,
-      semesterId: sem5.id,
-      primaryFacultyId: fac1.id,
-      minAttendancePct: 75,
-    },
-  });
-  const subDs = await prisma.subject.upsert({
-    where: { code: '22CS502' },
-    update: {},
-    create: {
-      code: '22CS502',
-      name: 'Distributed Systems & Cloud Architecture',
-      credits: 4,
-      departmentId: cse.id,
-      semesterId: sem5.id,
-      primaryFacultyId: fac2.id,
-      minAttendancePct: 75,
-    },
-  });
-  const subCd = await prisma.subject.upsert({
-    where: { code: '22CS503' },
-    update: {},
-    create: {
-      code: '22CS503',
-      name: 'Compiler Design & Automata',
-      credits: 3,
-      departmentId: cse.id,
-      semesterId: sem5.id,
-      primaryFacultyId: fac1.id,
-      minAttendancePct: 75,
-    },
-  });
-  const subSec = await prisma.subject.upsert({
-    where: { code: '22CS504' },
-    update: {},
-    create: {
-      code: '22CS504',
-      name: 'Network Security & Cryptography',
-      credits: 4,
-      departmentId: cse.id,
-      semesterId: sem5.id,
-      primaryFacultyId: fac2.id,
-      minAttendancePct: 75,
-    },
-  });
-
-  const studentRoster = [
-    { usn: '3VC24CS001', email: 'student@rymec.edu.in', name: 'Aarav Sharma', sec: secCse5A.id, device: 'dev-fp-3vc24cs001-pixel9' },
-    { usn: '3VC24CS002', email: 'priya@rymec.edu.in', name: 'Priya Nair', sec: secCse5A.id, device: 'dev-fp-3vc24cs002-iphone16' },
-    { usn: '3VC24CS003', email: 'rohan.patil@rymec.edu.in', name: 'Rohan Patil', sec: secCse5A.id, device: 'dev-fp-3vc24cs003-oneplus12' },
-    { usn: '3VC24CS004', email: 'sneha.reddy@rymec.edu.in', name: 'Sneha Reddy', sec: secCse5A.id, device: 'dev-fp-3vc24cs004-galaxy24' },
-    { usn: '3VC24CS005', email: 'karthik.bhat@rymec.edu.in', name: 'Karthik Bhat', sec: secCse5A.id, device: 'dev-fp-3vc24cs005-nothing2' },
-    { usn: '3VC24CS006', email: 'meera.iyer@rymec.edu.in', name: 'Meera Iyer', sec: secCse5A.id, device: 'dev-fp-3vc24cs006-iphone15' },
-    { usn: '3VC24CS007', email: 'arjun.gowda@rymec.edu.in', name: 'Arjun Gowda', sec: secCse5A.id, device: 'dev-fp-3vc24cs007-redmi13' },
-    { usn: '3VC24CS008', email: 'divya.kulkarni@rymec.edu.in', name: 'Divya Kulkarni', sec: secCse5A.id, device: 'dev-fp-3vc24cs008-moto50' },
-    { usn: '3VC24CS009', email: 'nikhil.joshi@rymec.edu.in', name: 'Nikhil Joshi', sec: secCse5A.id, device: 'dev-fp-3vc24cs009-poco6' },
-    { usn: '3VC24CS010', email: 'anusha.shetty@rymec.edu.in', name: 'Anusha Shetty', sec: secCse5A.id, device: 'dev-fp-3vc24cs010-iphone14' },
-    { usn: '3VC24CS011', email: 'siddharth.rao@rymec.edu.in', name: 'Siddharth Rao', sec: secCse5A.id, device: 'dev-fp-3vc24cs011-pixel8' },
-    { usn: '3VC24CS012', email: 'tanvi.desai@rymec.edu.in', name: 'Tanvi Desai', sec: secCse5A.id, device: 'dev-fp-3vc24cs012-galaxy23' },
-    { usn: '3VC24CS013', email: 'varun.verma@rymec.edu.in', name: 'Varun Verma', sec: secCse5B.id, device: 'dev-fp-3vc24cs013-oneplus11' },
-    { usn: '3VC24CS014', email: 'isha.menon@rymec.edu.in', name: 'Isha Menon', sec: secCse5B.id, device: 'dev-fp-3vc24cs014-iphone15p' },
+  const facultyDefs = [
+    { email: 'prof.ananya@rymec.edu.in', name: 'Dr. Ananya Rao', code: 'RYMEC-FAC-101', branch: 'CSE', designation: 'Associate Professor', phone: '+91-9845000011' },
+    { email: 'prof.vikram@rymec.edu.in', name: 'Prof. Vikram Kulkarni', code: 'RYMEC-FAC-102', branch: 'CSE', designation: 'Assistant Professor', phone: '+91-9845000012' },
+    { email: 'prof.suresh@rymec.edu.in', name: 'Dr. Suresh V', code: 'RYMEC-FAC-103', branch: 'ECE', designation: 'Professor', phone: '+91-9845000013' },
+    { email: 'prof.meenakshi@rymec.edu.in', name: 'Prof. Meenakshi Patil', code: 'RYMEC-FAC-104', branch: 'ISE', designation: 'Associate Professor', phone: '+91-9845000014' },
   ];
 
-  const createdStudents: Array<{ id: string; userId: string; usn: string; name: string; secId: string; device: string }> = [];
-
-  for (const s of studentRoster) {
-    const user = await prisma.user.upsert({
-      where: { email: s.email },
+  let defaultFacultyId: string | null = null;
+  for (const f of facultyDefs) {
+    const deptId = deptMap.get(f.branch) ?? cseId;
+    const fUser = await prisma.user.upsert({
+      where: { email: f.email },
       update: {},
       create: {
-        email: s.email,
+        email: f.email,
         passwordHash,
-        fullName: s.name,
-        phone: '+91-98451' + s.usn.slice(-5),
-        roleId: roles[RoleName.STUDENT],
-        departmentId: cse.id,
+        fullName: f.name,
+        phone: f.phone,
+        roleId: roles[RoleName.FACULTY],
+        departmentId: deptId,
       },
     });
-
-    const student = await prisma.student.upsert({
-      where: { usn: s.usn },
+    const fac = await prisma.faculty.upsert({
+      where: { userId: fUser.id },
       update: {},
       create: {
-        userId: user.id,
-        usn: s.usn,
-        departmentId: cse.id,
-        sectionId: s.sec,
-        batchYear: 2024,
-        barcodeToken: `RYMEC-ID-${s.usn}`,
-        parentEmail: `parent.${s.usn.toLowerCase()}@example.com`,
+        userId: fUser.id,
+        employeeCode: f.code,
+        departmentId: deptId,
+        designation: f.designation,
       },
     });
+    if (!defaultFacultyId) defaultFacultyId = fac.id;
+  }
 
-    await prisma.studentDevice.upsert({
-      where: { studentId_deviceFingerprint: { studentId: student.id, deviceFingerprint: s.device } },
-      update: {},
-      create: {
-        studentId: student.id,
-        deviceFingerprint: s.device,
-        deviceLabel: `${s.name.split(' ')[0]}'s Primary Smartphone`,
-        platform: 'Android / iOS Mobile',
-        status: DeviceStatus.ACTIVE,
-        isPrimary: true,
-        approvedByUserId: adminUser.id,
-        lastSeenIp: '10.20.4.15',
-      },
+  // 7. Batch-insert ALL VTU 2022 Scheme Engineering Subjects
+  const subjectRows = VTU_SUBJECTS.map((sub) => ({
+    code: sub.code,
+    name: sub.name,
+    scheme: sub.scheme,
+    credits: sub.credits,
+    departmentId: deptMap.get(sub.branch)!,
+    semesterId: semMap.get(sub.semester)!,
+    primaryFacultyId: defaultFacultyId,
+    minAttendancePct: 75.0,
+  }));
+
+  await prisma.subject.createMany({
+    data: subjectRows,
+    skipDuplicates: true,
+  });
+
+  // 8. Auto-enroll any existing real students into their matching VTU subjects
+  const existingStudents = await prisma.student.findMany({
+    include: { section: true },
+  });
+  for (const st of existingStudents) {
+    const matchingSubjects = await prisma.subject.findMany({
+      where: { departmentId: st.departmentId, semesterId: st.section.semesterId },
+      select: { id: true },
     });
-
-    for (const subj of [subMl, subDs, subCd, subSec]) {
-      await prisma.enrollment.upsert({
-        where: { studentId_subjectId: { studentId: student.id, subjectId: subj.id } },
-        update: {},
-        create: { studentId: student.id, subjectId: subj.id, isActive: true },
-      });
-    }
-
-    createdStudents.push({ id: student.id, userId: user.id, usn: s.usn, name: s.name, secId: s.sec, device: s.device });
-  }
-
-  const existingTt = await prisma.timetable.count();
-  let ttMlTodayId = '';
-  let ttDsTodayId = '';
-  if (existingTt === 0) {
-    const todayDow = new Date().getDay() === 0 ? 1 : new Date().getDay();
-    const scheduleDefs = [
-      { subjectId: subMl.id, facultyId: fac1.id, sectionId: secCse5A.id, dayOfWeek: todayDow, startTime: '09:00', endTime: '10:00', room: 'AB-304' },
-      { subjectId: subDs.id, facultyId: fac2.id, sectionId: secCse5A.id, dayOfWeek: todayDow, startTime: '11:00', endTime: '12:00', room: 'AB-304' },
-      { subjectId: subCd.id, facultyId: fac1.id, sectionId: secCse5A.id, dayOfWeek: todayDow, startTime: '14:00', endTime: '15:00', room: 'AB-302' },
-      { subjectId: subSec.id, facultyId: fac2.id, sectionId: secCse5A.id, dayOfWeek: ((todayDow % 6) + 1), startTime: '10:00', endTime: '11:00', room: 'AB-304' },
-      { subjectId: subMl.id, facultyId: fac1.id, sectionId: secCse5B.id, dayOfWeek: todayDow, startTime: '10:00', endTime: '11:00', room: 'AB-305' },
-    ];
-    for (let i = 0; i < scheduleDefs.length; i++) {
-      const tt = await prisma.timetable.create({
-        data: { ...scheduleDefs[i], semesterId: sem5.id },
-      });
-      if (i === 0) ttMlTodayId = tt.id;
-      if (i === 1) ttDsTodayId = tt.id;
-    }
-  } else {
-    const firstTt = await prisma.timetable.findFirst({ where: { subjectId: subMl.id, sectionId: secCse5A.id } });
-    const secondTt = await prisma.timetable.findFirst({ where: { subjectId: subDs.id, sectionId: secCse5A.id } });
-    ttMlTodayId = firstTt?.id || '';
-    ttDsTodayId = secondTt?.id || '';
-  }
-
-  const existingSessions = await prisma.classSession.count();
-  if (existingSessions === 0) {
-    const cse5aStudents = createdStudents.filter((s) => s.secId === secCse5A.id);
-    const now = new Date();
-
-    const pastConfigs = [
-      { daysAgo: 18, subjectId: subMl.id, facultyId: fac1.id, topic: 'Supervised Learning & Bias-Variance Tradeoff' },
-      { daysAgo: 15, subjectId: subDs.id, facultyId: fac2.id, topic: 'Vector Clocks & Lamport Timestamps' },
-      { daysAgo: 13, subjectId: subMl.id, facultyId: fac1.id, topic: 'Support Vector Machines & Kernel Trick' },
-      { daysAgo: 11, subjectId: subCd.id, facultyId: fac1.id, topic: 'LL(1) & LR(1) Parser Construction' },
-      { daysAgo: 9, subjectId: subSec.id, facultyId: fac2.id, topic: 'Elliptic Curve Cryptography' },
-      { daysAgo: 6, subjectId: subMl.id, facultyId: fac1.id, topic: 'Random Forests & Gradient Boosting' },
-      { daysAgo: 4, subjectId: subDs.id, facultyId: fac2.id, topic: 'Raft Consensus & Leader Election' },
-      { daysAgo: 2, subjectId: subCd.id, facultyId: fac1.id, topic: 'Three-Address Code Optimization' },
-    ];
-
-    let incidentSessionId = '';
-    for (let idx = 0; idx < pastConfigs.length; idx++) {
-      const cfg = pastConfigs[idx];
-      const sDate = new Date(now);
-      sDate.setDate(now.getDate() - cfg.daysAgo);
-      sDate.setHours(9, 0, 0, 0);
-      const sEnd = new Date(sDate.getTime() + 60 * 60 * 1000);
-
-      const session = await prisma.classSession.create({
-        data: {
-          subjectId: cfg.subjectId,
-          facultyId: cfg.facultyId,
-          sectionId: secCse5A.id,
-          sessionDate: sDate,
-          scheduledStart: sDate,
-          scheduledEnd: sEnd,
-          verificationOpensAt: new Date(sEnd.getTime() - 10 * 60 * 1000),
-          startedAt: sDate,
-          finalizedAt: sEnd,
-          room: 'AB-304',
-          topic: cfg.topic,
-          status: SessionStatus.FINALIZED,
-          barcodeRequired: true,
-          wifiSsidExpected: 'RYMEC-CAMPUS-5G',
-        },
-      });
-
-      if (idx === 5) incidentSessionId = session.id;
-
-      const codeHash = crypto.createHmac('sha256', 'rymec-attendx-dev-hmac-secret-2026').update(`HIST${idx}9`).digest('hex');
-      const code = await prisma.attendanceCode.create({
-        data: {
-          sessionId: session.id,
-          facultyId: cfg.facultyId,
-          codeHash,
-          issuedAt: new Date(sEnd.getTime() - 5 * 60 * 1000),
-          expiresAt: new Date(sEnd.getTime() - 3.5 * 60 * 1000),
-          isActive: false,
-          usageCount: cse5aStudents.length - 1,
-        },
-      });
-
-      const requestsData: any[] = [];
-      const recordsData: any[] = [];
-
-      for (let sIdx = 0; sIdx < cse5aStudents.length; sIdx++) {
-        const st = cse5aStudents[sIdx];
-        const isAbsent =
-          (sIdx === 6 && idx % 3 !== 0) ||
-          (sIdx === 2 && idx === 5) ||
-          (sIdx === 8 && idx % 4 === 1) ||
-          (sIdx === 0 && idx === 1);
-
-        requestsData.push({
-          sessionId: session.id,
+    if (matchingSubjects.length > 0) {
+      await prisma.enrollment.createMany({
+        data: matchingSubjects.map((s) => ({
           studentId: st.id,
-          codeId: code.id,
-          status: isAbsent ? RequestStatus.REJECTED : RequestStatus.APPROVED,
-          submittedAt: new Date(sEnd.getTime() - (4 * 60 - sIdx * 3) * 1000),
-          deviceFingerprint: st.device,
-          deviceVerified: true,
-          entryBarcodeOk: !isAbsent,
-          networkVerified: !isAbsent,
-          ipAddress: `10.20.4.${20 + sIdx}`,
-          subnetPrefix: '10.20.4',
-          riskScore: isAbsent ? 0.78 : 0.08,
-          riskReasons: isAbsent ? ['Missing classroom barcode scan', 'External subnet change detected'] : [],
-          reviewedByFacultyId: cfg.facultyId,
-          reviewedAt: sEnd,
-          rejectionReason: isAbsent ? 'Not physically present during headcount verification' : null,
-        });
-
-        recordsData.push({
-          sessionId: session.id,
-          studentId: st.id,
-          status: isAbsent ? AttendanceStatus.ABSENT : AttendanceStatus.PRESENT,
-          markedAt: sEnd,
-          finalizedByFacultyId: cfg.facultyId,
-        });
-      }
-
-      await prisma.attendanceRequest.createMany({ data: requestsData });
-      await prisma.attendanceRecord.createMany({ data: recordsData });
-    }
-
-    const todayStart = new Date();
-    todayStart.setMinutes(todayStart.getMinutes() - 51);
-    const todayEnd = new Date(todayStart.getTime() + 60 * 60 * 1000);
-
-    await prisma.classSession.create({
-      data: {
-        timetableId: ttMlTodayId || null,
-        subjectId: subMl.id,
-        facultyId: fac1.id,
-        sectionId: secCse5A.id,
-        sessionDate: new Date(),
-        scheduledStart: todayStart,
-        scheduledEnd: todayEnd,
-        verificationOpensAt: new Date(todayEnd.getTime() - 10 * 60 * 1000),
-        room: 'AB-304',
-        topic: 'Neural Networks & Backpropagation (Live Lab)',
-        status: SessionStatus.SCHEDULED,
-        barcodeRequired: true,
-        wifiSsidExpected: 'RYMEC-CAMPUS-5G',
-        bleBeaconId: 'RYMEC-AB304-BLE-01',
-      },
-    });
-
-    const laterStart = new Date();
-    laterStart.setHours(laterStart.getHours() + 2, 0, 0, 0);
-    const laterEnd = new Date(laterStart.getTime() + 60 * 60 * 1000);
-    await prisma.classSession.create({
-      data: {
-        timetableId: ttDsTodayId || null,
-        subjectId: subDs.id,
-        facultyId: fac2.id,
-        sectionId: secCse5A.id,
-        sessionDate: new Date(),
-        scheduledStart: laterStart,
-        scheduledEnd: laterEnd,
-        verificationOpensAt: new Date(laterEnd.getTime() - 10 * 60 * 1000),
-        room: 'AB-304',
-        topic: 'Byzantine Fault Tolerance & Paxos',
-        status: SessionStatus.SCHEDULED,
-        barcodeRequired: false,
-        wifiSsidExpected: 'RYMEC-CAMPUS-5G',
-      },
-    });
-
-    const rohan = cse5aStudents[2];
-    const aarav = cse5aStudents[0];
-    if (incidentSessionId && rohan) {
-      await prisma.proxyAlert.create({
-        data: {
-          sessionId: incidentSessionId,
-          studentId: rohan.id,
-          alertType: 'SHARED_DEVICE_SUBMISSION',
-          severity: AlertSeverity.HIGH,
-          confidenceScore: 0.89,
-          title: 'Multi-Account Device & Missing Entry Barcode',
-          explanation: 'Submission arrived from an unregistered IP subnet without prior classroom ID barcode scan.',
-          evidence: { expectedSubnet: '10.20.4.x', observedIp: '49.37.118.42', entryBarcodePresent: false },
-          mlSource: 'RULES_ENGINE',
-          isResolved: true,
-          resolvedByUserId: fac1User.id,
-          resolvedAt: new Date(),
-          resolutionNotes: 'Verified absent during classroom roll call.',
-        },
-      });
-
-      await prisma.attendanceIncident.create({
-        data: {
-          sessionId: incidentSessionId,
-          studentId: rohan.id,
-          subjectId: subMl.id,
-          createdByFacultyId: fac1.id,
-          status: IncidentStatus.CONFIRMED_PROXY,
-          escalationLevel: EscalationLevel.WARNING,
-          reason: 'Submitted dynamic code remotely; absent during physical verification',
-          evidenceSummary: { subnetMismatch: true, barcodeMissing: true },
-          facultyNotes: 'First confirmed incident recorded for 22CS501. Requires direct verification next class.',
-          reviewedByUserId: fac1User.id,
-          confirmedAt: new Date(),
-        },
+          subjectId: s.id,
+          isActive: true,
+        })),
+        skipDuplicates: true,
       });
     }
-
-    if (incidentSessionId && aarav) {
-      const aaravIncident = await prisma.attendanceIncident.create({
-        data: {
-          sessionId: incidentSessionId,
-          studentId: aarav.id,
-          subjectId: subDs.id,
-          createdByFacultyId: fac2.id,
-          status: IncidentStatus.REJECTED_REQUEST,
-          escalationLevel: EscalationLevel.NONE,
-          reason: 'Late entry after barcode check window closed',
-          evidenceSummary: { note: 'Barcode check missed by 4 minutes' },
-        },
-      });
-
-      await prisma.studentAppeal.create({
-        data: {
-          incidentId: aaravIncident.id,
-          studentId: aarav.id,
-          statement: 'I was seated in the third row near the window; my phone switched to mobile data briefly.',
-          supportingNote: 'Lab assistant Mr. Suresh saw me enter at 11:03 AM.',
-          status: AppealStatus.PENDING,
-        },
-      });
-    }
-
-    await prisma.notification.createMany({
-      data: [
-        {
-          userId: aarav.userId,
-          category: 'APPEAL_SUBMITTED',
-          title: 'Appeal Under Review',
-          message: 'Your attendance appeal for 22CS502 (Distributed Systems) has been logged for faculty review.',
-        },
-        {
-          userId: fac1User.id,
-          category: 'PRIOR_INCIDENT_ALERT',
-          title: 'Prior Subject Incident Notice',
-          message: 'Student 3VC24CS003 (Rohan Patil) has 1 confirmed integrity warning in 22CS501.',
-        },
-        {
-          userId: deptAdminUser.id,
-          category: 'SYSTEM_SUMMARY',
-          title: 'Weekly Integrity Digest',
-          message: '1 confirmed proxy warning and 1 pending student appeal in CSE Semester 5.',
-        },
-      ],
-    });
-
-    await prisma.auditLog.create({
-      data: {
-        userId: adminUser.id,
-        action: 'SYSTEM_SEED_COMPLETED',
-        entityType: 'System',
-        details: { institution: 'RYMEC Ballari', seededStudents: createdStudents.length },
-      },
-    });
   }
 
-  console.log('✅ RYMEC AttendX seed completed.');
+  console.log(`✅ VTU curriculum synced (${subjectRows.length} subjects, ${sectionRows.length} sections). Preserved ${existingStudents.length} real registered student(s).`);
 }

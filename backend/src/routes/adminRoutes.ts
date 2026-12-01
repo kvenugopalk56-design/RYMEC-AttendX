@@ -331,7 +331,10 @@ router.get(
         await Promise.all([
           prisma.department.findMany({ orderBy: { code: 'asc' } }),
           prisma.semester.findMany({ orderBy: { number: 'asc' } }),
-          prisma.section.findMany({ include: { department: true, semester: true }, orderBy: { name: 'asc' } }),
+          prisma.section.findMany({
+            include: { department: true, semester: true, _count: { select: { students: true } } },
+            orderBy: { name: 'asc' },
+          }),
           prisma.subject.findMany({
             include: {
               department: true,
@@ -348,7 +351,7 @@ router.get(
             include: {
               user: { select: { id: true, fullName: true, email: true, isActive: true } },
               department: true,
-              section: true,
+              section: { include: { semester: true } },
             },
             orderBy: { usn: 'asc' },
           }),

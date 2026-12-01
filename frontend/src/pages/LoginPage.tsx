@@ -26,11 +26,12 @@ import { ApiError } from '../lib/api';
 
 const BRANCHES = [
   { code: 'CSE', name: 'Computer Science & Engineering' },
-  { code: 'ECE', name: 'Electronics & Communication' },
+  { code: 'ISE', name: 'Information Science & Engineering' },
+  { code: 'AIDS', name: 'Artificial Intelligence & Data Science' },
+  { code: 'ECE', name: 'Electronics & Communication Engineering' },
+  { code: 'EEE', name: 'Electrical & Electronics Engineering' },
   { code: 'MECH', name: 'Mechanical Engineering' },
   { code: 'CIVIL', name: 'Civil Engineering' },
-  { code: 'EEE', name: 'Electrical & Electronics' },
-  { code: 'AIDS', name: 'Artificial Intelligence & Data Science' },
 ];
 
 const SEMESTERS = [1, 2, 3, 4, 5, 6, 7, 8];

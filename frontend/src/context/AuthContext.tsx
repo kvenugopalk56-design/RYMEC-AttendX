@@ -77,15 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [socketConnected, setSocketConnected] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [terminalLogs, setTerminalLogs] = useState<TerminalEntry[]>([
-    {
-      id: 'boot-1',
-      level: 'OK',
-      source: 'ATTENDX_CORE',
-      message: 'RYMEC AttendX telemetry stream initialized.',
-      timestamp: new Date().toISOString(),
-    },
-  ]);
+  const [terminalLogs, setTerminalLogs] = useState<TerminalEntry[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const socketRef = useRef<Socket | null>(null);
 

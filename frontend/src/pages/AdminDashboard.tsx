@@ -28,7 +28,6 @@ import { useAuth } from '../context/AuthContext';
 import { AppShell, NavTab } from '../components/layout/AppShell';
 import { ClayMetricCard } from '../components/ui/ClayMetricCard';
 import { AIInsightsPanel } from '../components/monitoring/AIInsightsPanel';
-import { TerminalActivityFeed } from '../components/monitoring/TerminalActivityFeed';
 import { IntegrityDisciplinaryMonitor } from '../components/monitoring/IntegrityDisciplinaryMonitor';
 
 interface AdminOverview {
@@ -111,7 +110,7 @@ interface AuditEntry {
 }
 
 export function AdminDashboard() {
-  const { user, terminalLogs, pushToast } = useAuth();
+  const { user, pushToast } = useAuth();
   const [activeTab, setActiveTab] = useState('analytics');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [metadata, setMetadata] = useState<AdminMetadata | null>(null);
@@ -364,14 +363,13 @@ export function AdminDashboard() {
                   </div>
                 </div>
 
-                {/* AI Insights + Terminal Stream */}
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                {/* AI Insights */}
+                <div>
                   <AIInsightsPanel
                     source={overview.aiInsights.source}
                     summary={overview.aiInsights.summary}
                     insights={overview.aiInsights.insights}
                   />
-                  <TerminalActivityFeed logs={terminalLogs} />
                 </div>
 
                 {/* Low Attendance At-Risk Students */}

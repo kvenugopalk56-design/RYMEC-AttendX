@@ -238,6 +238,7 @@ model Subject {
   id               String   @id @default(cuid())
   code             String   @unique
   name             String
+  scheme           String   @default("VTU 2022")
   credits          Int      @default(4)
   departmentId     String   @map("department_id")
   semesterId       String   @map("semester_id")
