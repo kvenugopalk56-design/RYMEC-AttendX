@@ -24,15 +24,6 @@ router.get(
     try {
       const { role, departmentId } = req.user!;
       const deptFilter = role === RoleName.DEPT_ADMIN && departmentId ? { departmentId } : {};
-      const cacheKey = `${role}-${departmentId || 'all'}`;
-
-      const hit = overviewCache.get(cacheKey);
-      if (hit && Date.now() - hit.time < OVERVIEW_CACHE_TTL) {
-        return res.json({
-          success: true,
-          data: hit.data,
-        });
-      }
 
       const [
         totalStudents,
@@ -293,8 +284,6 @@ router.get(
         aiInsights,
       };
 
-      overviewCache.set(cacheKey, { data: overviewData, time: Date.now() });
-
       res.json({
         success: true,
         data: overviewData,
@@ -320,12 +309,6 @@ router.get(
   requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN, RoleName.FACULTY),
   async (_req, res, next) => {
     try {
-      if (cachedMetadata && Date.now() - cachedMetadataTime < METADATA_CACHE_TTL) {
-        return res.json({
-          success: true,
-          data: cachedMetadata,
-        });
-      }
 
       const [departments, semesters, sections, subjects, faculty, students, timetables, policies, pendingDevices] =
         await Promise.all([

@@ -262,94 +262,39 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       throw new AppError(401, 'Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
-    // Direct Login Bypass: Demo created faculty, teachers, admins, and institutional demo members
-    // do not require 2-step verification code — only direct account login
-    const isFacultyOrStaff =
-      user.role.name === 'FACULTY' ||
-      user.role.name === 'DEPT_ADMIN' ||
-      user.role.name === 'ADMIN' ||
-      Boolean(user.facultyProfile);
+    // Direct account login for all verified active users (no 2FA OTP prompt on every login)
+    const token = signAuthToken(user);
 
-    const isDemoMember =
-      user.email.endsWith('@rymec.edu.in') ||
-      user.email.endsWith('@rymec.in') ||
-      user.email.endsWith('@vvsangha.org');
+    await Promise.all([
+      prisma.user.update({
+        where: { id: user.id },
+        data: { lastLoginAt: new Date() },
+      }),
+      logAudit({
+        userId: user.id,
+        action: 'USER_LOGIN',
+        entityType: 'User',
+        entityId: user.id,
+        ipAddress: req.ip,
+        terminalLevel: 'OK',
+        terminalMessage: `Direct login successful. ${user.role.name} authenticated: ${user.email}`,
+      }),
+    ]);
 
-    const bypass2FA = isFacultyOrStaff || isDemoMember;
-
-    if (bypass2FA) {
-      const token = signAuthToken(user);
-
-      await Promise.all([
-        prisma.user.update({
-          where: { id: user.id },
-          data: { lastLoginAt: new Date() },
-        }),
-        logAudit({
-          userId: user.id,
-          action: 'USER_LOGIN',
-          entityType: 'User',
-          entityId: user.id,
-          ipAddress: req.ip,
-          terminalLevel: 'OK',
-          terminalMessage: `Direct login (faculty/demo staff bypass). ${user.role.name} authenticated: ${user.email}`,
-        }),
-      ]);
-
-      console.log(`⚡ Direct login successful (2FA bypassed for faculty/demo staff): ${user.email} [${user.role.name}]`);
-
-      return res.json({
-        success: true,
-        data: {
-          require2FA: false,
-          token,
-          user: {
-            id: user.id,
-            email: user.email,
-            fullName: user.fullName,
-            role: user.role.name,
-            department: user.department,
-            student: user.studentProfile,
-            faculty: user.facultyProfile,
-          },
-        },
-      });
-    }
-
-    // Generate 6-digit OTP for 2-Step Authentication (for newly registered students/personal inboxes)
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const targetEmail = user.email.toLowerCase().trim();
-    const twoFactorToken = signChallengeToken(
-      { purpose: '2FA', userId: user.id, email: targetEmail },
-      otp
-    );
-
-    // Send real email via Gmail SMTP directly to the logging-in user
-    try {
-      await sendVerificationEmail(targetEmail, targetEmail, otp);
-      console.log(`✉️ 2FA Verification code sent directly to user email: ${targetEmail} (Code: ${otp})`);
-    } catch (mailErr: any) {
-      console.error('Failed to send 2FA email:', mailErr?.message || mailErr);
-    }
-
-    await logAudit({
-      userId: user.id,
-      action: '2FA_CHALLENGE_ISSUED',
-      entityType: 'User',
-      entityId: user.id,
-      ipAddress: req.ip,
-      terminalLevel: 'INFO',
-      terminalMessage: `2-Step verification code dispatched to ${targetEmail}`,
-    });
-
-    res.json({
+    return res.json({
       success: true,
       data: {
-        require2FA: true,
-        twoFactorToken,
-        email: targetEmail,
-        userEmail: targetEmail,
-        message: `A 6-digit verification code was dispatched to ${targetEmail}.`,
+        require2FA: false,
+        token,
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          role: user.role.name,
+          department: user.department,
+          student: user.studentProfile,
+          faculty: user.facultyProfile,
+        },
       },
     });
   } catch (err) {

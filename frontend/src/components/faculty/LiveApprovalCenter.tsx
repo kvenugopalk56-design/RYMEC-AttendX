@@ -70,8 +70,11 @@ export function LiveApprovalCenter({
         `/api/sessions/${sessionId}/approval-center`
       );
       setData(res);
-      if (res.session.activeCodeMeta && !expiresAt) {
+      if (res.session.activeCodeMeta) {
         setExpiresAt(res.session.activeCodeMeta.expiresAt);
+      } else {
+        setExpiresAt(null);
+        setActiveCode(null);
       }
     } catch (err) {
       pushToast({
@@ -85,27 +88,47 @@ export function LiveApprovalCenter({
   }, [sessionId]);
 
   useEffect(() => {
+    setActiveCode(null);
+    setExpiresAt(null);
+    setSelectedIds([]);
+    setLoading(true);
     loadCenter();
-  }, [loadCenter]);
+  }, [sessionId, loadCenter]);
 
   useEffect(() => {
-    if (!socket) return;
-    socket.emit('join:session', sessionId);
-    const refreshHandler = () => {
-      loadCenter();
-    };
-    socket.on('session:submission_new', refreshHandler);
-    socket.on('session:student_reviewed', refreshHandler);
-    socket.on('session:finalized', refreshHandler);
-    socket.on('session:entry_logged', refreshHandler);
-    socket.on('alert:proxy_created', refreshHandler);
+    const onFocus = () => loadCenter();
+    window.addEventListener('focus', onFocus);
+
+    if (socket) {
+      socket.emit('join:session', sessionId);
+      const refreshHandler = () => {
+        loadCenter();
+      };
+      socket.on('session:submission_new', refreshHandler);
+      socket.on('session:student_reviewed', refreshHandler);
+      socket.on('session:finalized', refreshHandler);
+      socket.on('session:entry_logged', refreshHandler);
+      socket.on('alert:proxy_created', refreshHandler);
+      return () => {
+        window.removeEventListener('focus', onFocus);
+        socket.emit('leave:session', sessionId);
+        socket.off('session:submission_new', refreshHandler);
+        socket.off('session:student_reviewed', refreshHandler);
+        socket.off('session:finalized', refreshHandler);
+        socket.off('session:entry_logged', refreshHandler);
+        socket.off('alert:proxy_created', refreshHandler);
+      };
+    }
+
+    // Serverless cloud fallback: poll every 4s while session is active
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadCenter();
+      }
+    }, 4000);
     return () => {
-      socket.emit('leave:session', sessionId);
-      socket.off('session:submission_new', refreshHandler);
-      socket.off('session:student_reviewed', refreshHandler);
-      socket.off('session:finalized', refreshHandler);
-      socket.off('session:entry_logged', refreshHandler);
-      socket.off('alert:proxy_created', refreshHandler);
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(poll);
     };
   }, [socket, sessionId, loadCenter]);
 
@@ -146,6 +169,7 @@ export function LiveApprovalCenter({
         body: JSON.stringify({ studentId, decision: 'APPROVE' }),
       });
       await loadCenter();
+      onSessionUpdated?.();
       pushToast({ title: 'Approved', message: 'Student marked PRESENT.', variant: 'success' });
     } catch (err) {
       pushToast({
@@ -184,6 +208,7 @@ export function LiveApprovalCenter({
       setRejectReason('');
       setFlagSuspectedProxy(false);
       await loadCenter();
+      onSessionUpdated?.();
       pushToast({ title: 'Rejected', message: 'Rejection & incident record saved.', variant: 'warning' });
     } catch (err) {
       pushToast({
@@ -203,6 +228,7 @@ export function LiveApprovalCenter({
       setSelectedIds([]);
       setConfirmBulkApprove(false);
       await loadCenter();
+      onSessionUpdated?.();
       pushToast({ title: 'Bulk Approved', message: 'Selected students marked PRESENT.', variant: 'success' });
     } catch (err) {
       pushToast({

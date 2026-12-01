@@ -781,10 +781,6 @@ router.get(
   async (req, res, next) => {
     try {
       const sessionId = String(req.params.id);
-      const cached = approvalCenterCache.get(sessionId);
-      if (cached && Date.now() - cached.time < 3000) {
-        return res.json({ success: true, data: cached.data });
-      }
 
       const session = await prisma.classSession.findUnique({
         where: { id: sessionId },

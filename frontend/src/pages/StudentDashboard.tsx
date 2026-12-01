@@ -128,17 +128,33 @@ export function StudentDashboard() {
   }, [loadDashboard]);
 
   useEffect(() => {
-    if (!socket) return;
-    const onRefresh = () => loadDashboard();
-    socket.on('session:code_rotated', onRefresh);
-    socket.on('session:student_reviewed', onRefresh);
-    socket.on('session:finalized', onRefresh);
-    socket.on('notification:new', onRefresh);
+    const onFocus = () => loadDashboard();
+    window.addEventListener('focus', onFocus);
+
+    if (socket) {
+      const onRefresh = () => loadDashboard();
+      socket.on('session:code_rotated', onRefresh);
+      socket.on('session:student_reviewed', onRefresh);
+      socket.on('session:finalized', onRefresh);
+      socket.on('notification:new', onRefresh);
+      return () => {
+        window.removeEventListener('focus', onFocus);
+        socket.off('session:code_rotated', onRefresh);
+        socket.off('session:student_reviewed', onRefresh);
+        socket.off('session:finalized', onRefresh);
+        socket.off('notification:new', onRefresh);
+      };
+    }
+
+    // Serverless cloud fallback: poll every 5s so new sessions & 90s codes appear immediately
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadDashboard();
+      }
+    }, 5000);
     return () => {
-      socket.off('session:code_rotated', onRefresh);
-      socket.off('session:student_reviewed', onRefresh);
-      socket.off('session:finalized', onRefresh);
-      socket.off('notification:new', onRefresh);
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(poll);
     };
   }, [socket, loadDashboard]);
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Radio,
@@ -79,12 +79,14 @@ export function FacultyDashboard() {
 
   // Start New Class Session form state (Branch, Sem, Section -> VTU Subject + Classroom)
   const [showNewSession, setShowNewSession] = useState(false);
-  const [newBranch, setNewBranch] = useState('CSE');
+  const [newBranch, setNewBranch] = useState(user?.department?.code || 'CSE');
   const [newSemester, setNewSemester] = useState(5);
   const [newSecLetter, setNewSecLetter] = useState('A');
   const [newSubjId, setNewSubjId] = useState('');
   const [newRoom, setNewRoom] = useState('AB-304');
   const [newTopic, setNewTopic] = useState('');
+  const [creatingSession, setCreatingSession] = useState(false);
+  const hasInitializedBranch = useRef(false);
 
   // Section Directory filter state
   const [dirBranchFilter, setDirBranchFilter] = useState<string>('ALL');
@@ -107,14 +109,19 @@ export function FacultyDashboard() {
       setSessions(sessList);
       setMetadata(meta);
 
-      const defaultBranch = user?.department?.code || meta.departments[0]?.code || 'CSE';
-      setNewBranch((prev) => prev || defaultBranch);
+      if (!hasInitializedBranch.current) {
+        hasInitializedBranch.current = true;
+        const defaultBranch = user?.department?.code || meta.departments[0]?.code || 'CSE';
+        setNewBranch(defaultBranch);
+      }
 
       const preferred =
         sessList.find((s) => s.status === 'VERIFICATION_OPEN' || s.status === 'ACTIVE') ??
         sessList.find((s) => s.status === 'SCHEDULED') ??
         sessList[0];
-      setSelectedSessionId((prev) => prev || preferred?.id || null);
+      setSelectedSessionId((prev) =>
+        prev && sessList.some((s) => s.id === prev) ? prev : preferred?.id || null
+      );
     } catch {
       // silent
     } finally {
@@ -125,6 +132,22 @@ export function FacultyDashboard() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (!showNewSession) loadData();
+    };
+    window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(() => {
+      if (!showNewSession && document.visibilityState === 'visible') {
+        loadData();
+      }
+    }, 6000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(timer);
+    };
+  }, [loadData, showNewSession]);
 
   // Filter VTU subjects dynamically matching chosen Branch + Semester
   const matchingVtuSubjects = React.useMemo(() => {
@@ -166,11 +189,27 @@ export function FacultyDashboard() {
           semester: newSemester,
         }),
       });
-      await loadData();
+      setMetadata((prev) => {
+        if (!prev) return prev;
+        const withoutDup = prev.subjects.filter((s) => s.id !== created.id);
+        return {
+          ...prev,
+          subjects: [
+            ...withoutDup,
+            {
+              ...created,
+              department: { code: newBranch },
+              semester: { number: newSemester, label: `Semester ${newSemester}` },
+            },
+          ],
+        };
+      });
       setNewSubjId(created.id);
       setAddSubjCode('');
       setAddSubjName('');
       setShowAddSubject(false);
+      await loadData();
+      setNewSubjId(created.id);
       pushToast({
         title: 'Subject Added',
         message: `${created.code} — ${created.name} added to ${newBranch} Sem ${newSemester}.`,
@@ -210,6 +249,8 @@ export function FacultyDashboard() {
 
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingSession) return;
+    setCreatingSession(true);
     try {
       const created = await apiRequest<ClassSessionItem>('/api/sessions', {
         method: 'POST',
@@ -223,6 +264,7 @@ export function FacultyDashboard() {
           openInFinalWindowNow: true,
         }),
       });
+      setSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
       setShowNewSession(false);
       setNewTopic('');
       setSelectedSessionId(created.id);
@@ -239,6 +281,8 @@ export function FacultyDashboard() {
         message: err instanceof ApiError ? err.message : 'Error',
         variant: 'error',
       });
+    } finally {
+      setCreatingSession(false);
     }
   };
 
@@ -799,10 +843,10 @@ export function FacultyDashboard() {
               </button>
               <button
                 type="submit"
-                disabled={!newSubjId || !newRoom.trim()}
-                className="neu-btn px-4 py-2 text-xs bg-blue-600 text-white"
+                disabled={creatingSession || !newSubjId || !newRoom.trim()}
+                className="neu-btn px-4 py-2 text-xs bg-blue-600 text-white disabled:opacity-50"
               >
-                Launch Session
+                {creatingSession ? 'Launching...' : 'Launch Session'}
               </button>
             </div>
           </form>

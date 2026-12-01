@@ -28,6 +28,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(path, {
+    cache: 'no-store',
     ...options,
     headers,
   });
