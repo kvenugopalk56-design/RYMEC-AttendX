@@ -532,55 +532,115 @@ router.post('/faculty', requireAuth, requireRole(RoleName.ADMIN), async (req, re
 });
 
 const createSubjectSchema = z.object({
-  code: z.string().min(3).transform((s) => s.toUpperCase()),
-  name: z.string().min(3),
-  credits: z.coerce.number().int().min(1).max(6).default(4),
-  departmentId: z.string().min(1),
-  semesterId: z.string().min(1),
+  code: z.string().min(2).max(20).transform((s) => s.toUpperCase().trim()),
+  name: z.string().min(2).max(160).transform((s) => s.trim()),
+  scheme: z.string().min(2).max(40).optional().default('VTU 2022'),
+  credits: z.coerce.number().int().min(1).max(12).default(4),
+  departmentId: z.string().optional(),
+  branch: z.string().optional(),
+  semesterId: z.string().optional(),
+  semester: z.coerce.number().int().min(1).max(8).optional(),
   primaryFacultyId: z.string().optional(),
   minAttendancePct: z.coerce.number().min(50).max(95).default(75),
 });
 
-router.post('/subjects', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
-  try {
-    const body = createSubjectSchema.parse(req.body);
-    const subject = await prisma.subject.create({
-      data: {
-        code: body.code,
-        name: body.name,
-        credits: body.credits,
-        departmentId: body.departmentId,
-        semesterId: body.semesterId,
-        primaryFacultyId: body.primaryFacultyId ?? null,
-        minAttendancePct: body.minAttendancePct,
-      },
-    });
+router.post(
+  '/subjects',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.DEPT_ADMIN, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = createSubjectSchema.parse(req.body);
 
-    // Auto-enroll existing students of that department & semester
-    const students = await prisma.student.findMany({
-      where: { departmentId: body.departmentId, section: { semesterId: body.semesterId } },
-    });
-    if (students.length > 0) {
-      await prisma.enrollment.createMany({
-        data: students.map((s) => ({ studentId: s.id, subjectId: subject.id })),
-        skipDuplicates: true,
+      let resolvedDeptId = body.departmentId;
+      if (!resolvedDeptId && body.branch) {
+        const dept = await prisma.department.upsert({
+          where: { code: body.branch.toUpperCase().trim() },
+          update: {},
+          create: {
+            code: body.branch.toUpperCase().trim(),
+            name: `${body.branch.toUpperCase().trim()} Engineering`,
+            building: 'Academic Block',
+          },
+        });
+        resolvedDeptId = dept.id;
+      }
+
+      let resolvedSemId = body.semesterId;
+      if (!resolvedSemId && body.semester) {
+        const sem = await prisma.semester.upsert({
+          where: { label: `Semester ${body.semester}` },
+          update: {},
+          create: {
+            number: body.semester,
+            label: `Semester ${body.semester}`,
+            startDate: new Date(new Date().getFullYear(), 0, 1),
+            endDate: new Date(new Date().getFullYear(), 11, 31),
+            isCurrent: true,
+          },
+        });
+        resolvedSemId = sem.id;
+      }
+
+      if (!resolvedDeptId || !resolvedSemId) {
+        throw new AppError(400, 'Please specify Branch/Department and Semester', 'MISSING_SCOPE');
+      }
+
+      // If subject code already exists, return friendly error or return existing if same dept/sem
+      const existing = await prisma.subject.findUnique({ where: { code: body.code } });
+      if (existing) {
+        if (existing.departmentId === resolvedDeptId && existing.semesterId === resolvedSemId) {
+          invalidateMetadataCache();
+          return res.status(200).json({ success: true, data: existing });
+        }
+        throw new AppError(409, `Subject code ${body.code} already exists in curriculum.`, 'DUPLICATE_SUBJECT');
+      }
+
+      const subject = await prisma.subject.create({
+        data: {
+          code: body.code,
+          name: body.name,
+          scheme: body.scheme,
+          credits: body.credits,
+          departmentId: resolvedDeptId,
+          semesterId: resolvedSemId,
+          primaryFacultyId: body.primaryFacultyId ?? req.user!.facultyId ?? null,
+          minAttendancePct: body.minAttendancePct,
+        },
+        include: {
+          department: true,
+          semester: true,
+        },
       });
+
+      // Auto-enroll existing students of that department & semester
+      const students = await prisma.student.findMany({
+        where: { departmentId: resolvedDeptId, section: { semesterId: resolvedSemId } },
+      });
+      if (students.length > 0) {
+        await prisma.enrollment.createMany({
+          data: students.map((s) => ({ studentId: s.id, subjectId: subject.id })),
+          skipDuplicates: true,
+        });
+      }
+
+      invalidateMetadataCache();
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'SUBJECT_CREATED',
+        entityType: 'Subject',
+        entityId: subject.id,
+        ipAddress: req.ip,
+        terminalMessage: `Subject ${subject.code} (${subject.name}) added`,
+      });
+
+      res.status(201).json({ success: true, data: subject });
+    } catch (err) {
+      next(err);
     }
-
-    await logAudit({
-      userId: req.user!.userId,
-      action: 'SUBJECT_CREATED',
-      entityType: 'Subject',
-      entityId: subject.id,
-      ipAddress: req.ip,
-      terminalMessage: `Subject ${subject.code} (${subject.name}) created`,
-    });
-
-    res.status(201).json({ success: true, data: subject });
-  } catch (err) {
-    next(err);
   }
-});
+);
 
 const createTimetableSchema = z.object({
   subjectId: z.string().min(1),

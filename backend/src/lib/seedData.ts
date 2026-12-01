@@ -43,9 +43,14 @@ export async function runSeed(prisma: PrismaClient) {
     where: { email: { in: DEMO_STUDENT_EMAILS } },
   });
 
-  // Remove old placeholder demo subjects
+  // Remove old placeholder demo subjects and legacy AIDS subjects
   await prisma.subject.deleteMany({
-    where: { code: { in: ['22CS501', '22CS502', '22CS503', '22CS504'] } },
+    where: {
+      OR: [
+        { code: { in: ['22CS501', '22CS502', '22CS503', '22CS504'] } },
+        { department: { code: 'AIDS' } },
+      ],
+    },
   });
 
   // 2. Ensure Roles
@@ -110,6 +115,56 @@ export async function runSeed(prisma: PrismaClient) {
       },
     });
     semMap.set(num, sem.id);
+  }
+
+  // Migrate any legacy AIDS department / students / sections cleanly to DS (Data Science)
+  const legacyAids = await prisma.department.findUnique({ where: { code: 'AIDS' } });
+  const dsDeptId = deptMap.get('DS')!;
+  if (legacyAids) {
+    await prisma.student.updateMany({
+      where: { departmentId: legacyAids.id },
+      data: { departmentId: dsDeptId },
+    });
+    await prisma.faculty.updateMany({
+      where: { departmentId: legacyAids.id },
+      data: { departmentId: dsDeptId },
+    });
+    await prisma.user.updateMany({
+      where: { departmentId: legacyAids.id },
+      data: { departmentId: dsDeptId },
+    });
+    const legacyAidsSections = await prisma.section.findMany({
+      where: { departmentId: legacyAids.id },
+      include: { students: true },
+    });
+    for (const lSec of legacyAidsSections) {
+      const targetName = lSec.name.replace(/^AIDS-/, 'DS-');
+      const targetSec = await prisma.section.upsert({
+        where: {
+          name_departmentId_semesterId: {
+            name: targetName,
+            departmentId: dsDeptId,
+            semesterId: lSec.semesterId,
+          },
+        },
+        update: {},
+        create: {
+          name: targetName,
+          departmentId: dsDeptId,
+          semesterId: lSec.semesterId,
+          roomDefault: lSec.roomDefault || 'RD-301',
+        },
+      });
+      if (lSec.students.length > 0) {
+        await prisma.student.updateMany({
+          where: { sectionId: lSec.id },
+          data: { sectionId: targetSec.id },
+        });
+      }
+      await prisma.section.delete({ where: { id: lSec.id } });
+    }
+    await prisma.attendancePolicy.deleteMany({ where: { departmentId: legacyAids.id } });
+    await prisma.department.delete({ where: { id: legacyAids.id } });
   }
 
   // Migrate any real students on legacy "Semester 5 (2026-27)" sections to canonical "Semester 5"

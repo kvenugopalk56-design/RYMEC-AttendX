@@ -27,7 +27,8 @@ import { ApiError } from '../lib/api';
 const BRANCHES = [
   { code: 'CSE', name: 'Computer Science & Engineering' },
   { code: 'ISE', name: 'Information Science & Engineering' },
-  { code: 'AIDS', name: 'Artificial Intelligence & Data Science' },
+  { code: 'DS', name: 'Data Science (CSE - DS)' },
+  { code: 'CYBER', name: 'Cyber Security (CSE - CY)' },
   { code: 'ECE', name: 'Electronics & Communication Engineering' },
   { code: 'EEE', name: 'Electrical & Electronics Engineering' },
   { code: 'MECH', name: 'Mechanical Engineering' },

@@ -24,7 +24,8 @@ import { ClassSessionItem } from '../types';
 const VTU_BRANCH_OPTIONS = [
   { code: 'CSE', name: 'Computer Science & Engineering' },
   { code: 'ISE', name: 'Information Science & Engineering' },
-  { code: 'AIDS', name: 'AI & Data Science' },
+  { code: 'DS', name: 'Data Science (CSE - DS)' },
+  { code: 'CYBER', name: 'Cyber Security (CSE - CY)' },
   { code: 'ECE', name: 'Electronics & Communication' },
   { code: 'EEE', name: 'Electrical & Electronics' },
   { code: 'MECH', name: 'Mechanical Engineering' },
@@ -89,6 +90,14 @@ export function FacultyDashboard() {
   const [dirBranchFilter, setDirBranchFilter] = useState<string>('ALL');
   const [dirSemFilter, setDirSemFilter] = useState<string>('ALL');
 
+  // Inline Add Subject state inside Start Session Modal
+  const [showAddSubject, setShowAddSubject] = useState(false);
+  const [addSubjCode, setAddSubjCode] = useState('');
+  const [addSubjName, setAddSubjName] = useState('');
+  const [addSubjScheme, setAddSubjScheme] = useState('VTU 2022');
+  const [addSubjCredits, setAddSubjCredits] = useState(4);
+  const [addingSubject, setAddingSubject] = useState(false);
+
   const loadData = useCallback(async () => {
     try {
       const [sessList, meta] = await Promise.all([
@@ -120,19 +129,63 @@ export function FacultyDashboard() {
   // Filter VTU subjects dynamically matching chosen Branch + Semester
   const matchingVtuSubjects = React.useMemo(() => {
     if (!metadata) return [];
-    const filtered = metadata.subjects.filter((sub) => {
+    return metadata.subjects.filter((sub) => {
       const bCode = sub.department?.code || metadata.departments.find((d) => d.id === sub.departmentId)?.code;
       const sNum = sub.semester?.number || metadata.semesters.find((s) => s.id === sub.semesterId)?.number;
       return bCode === newBranch && sNum === newSemester;
     });
-    return filtered.length > 0 ? filtered : metadata.subjects;
   }, [metadata, newBranch, newSemester]);
 
   useEffect(() => {
     if (matchingVtuSubjects.length > 0 && !matchingVtuSubjects.some((s) => s.id === newSubjId)) {
       setNewSubjId(matchingVtuSubjects[0].id);
+    } else if (matchingVtuSubjects.length === 0) {
+      setNewSubjId('');
     }
   }, [matchingVtuSubjects, newSubjId]);
+
+  const handleAddCustomSubject = async () => {
+    if (!addSubjCode.trim() || !addSubjName.trim()) return;
+    setAddingSubject(true);
+    try {
+      const created = await apiRequest<{
+        id: string;
+        code: string;
+        name: string;
+        scheme?: string;
+        departmentId: string;
+        semesterId: string;
+      }>('/api/admin/subjects', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: addSubjCode.toUpperCase().trim(),
+          name: addSubjName.trim(),
+          scheme: addSubjScheme.trim() || 'VTU 2022',
+          credits: Number(addSubjCredits) || 4,
+          branch: newBranch,
+          semester: newSemester,
+        }),
+      });
+      await loadData();
+      setNewSubjId(created.id);
+      setAddSubjCode('');
+      setAddSubjName('');
+      setShowAddSubject(false);
+      pushToast({
+        title: 'Subject Added',
+        message: `${created.code} — ${created.name} added to ${newBranch} Sem ${newSemester}.`,
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Failed to Add Subject',
+        message: err instanceof ApiError ? err.message : 'Unable to add subject',
+        variant: 'error',
+      });
+    } finally {
+      setAddingSubject(false);
+    }
+  };
 
   const selectedSectionCode = `${newBranch}-${newSemester}${newSecLetter}`;
   const selectedSectionStudentsCount = React.useMemo(() => {
@@ -627,21 +680,89 @@ export function FacultyDashboard() {
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-slate-500">
-                VTU Scheme Subject ({newBranch} • Sem {newSemester})
-              </label>
-              <select
-                value={newSubjId}
-                onChange={(e) => setNewSubjId(e.target.value)}
-                required
-                className="neu-input w-full mt-1 text-xs"
-              >
-                {matchingVtuSubjects.map((sub) => (
-                  <option key={sub.id} value={sub.id}>
-                    {sub.code} — {sub.name} ({sub.scheme || 'VTU 2022'})
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-500">
+                  VTU Scheme Subject ({newBranch} • Sem {newSemester})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowAddSubject((prev) => !prev)}
+                  className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                >
+                  <Plus className="h-3 w-3" /> {showAddSubject ? 'Close Add Subject' : 'Add Missing Subject'}
+                </button>
+              </div>
+
+              {matchingVtuSubjects.length > 0 ? (
+                <select
+                  value={newSubjId}
+                  onChange={(e) => setNewSubjId(e.target.value)}
+                  required
+                  className="neu-input w-full mt-1 text-xs"
+                >
+                  {matchingVtuSubjects.map((sub) => (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.code} — {sub.name} ({sub.scheme || 'VTU 2022'})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="mt-1 rounded-xl p-3 bg-amber-500/10 border border-amber-500/30 text-xs text-amber-600 dark:text-amber-300">
+                  No subject found for <strong>{newBranch} Sem {newSemester}</strong>. Add one using the form below.
+                </div>
+              )}
+
+              {(showAddSubject || matchingVtuSubjects.length === 0) && (
+                <div className="mt-2 rounded-xl p-3 bg-slate-900/5 dark:bg-white/5 border border-blue-500/30 space-y-2.5">
+                  <p className="text-[11px] font-bold text-blue-500">
+                    Add New Subject to {newBranch} • Semester {newSemester}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={addSubjCode}
+                      onChange={(e) => setAddSubjCode(e.target.value.toUpperCase())}
+                      placeholder="Code (e.g. BCS515C)"
+                      className="neu-input w-full py-1.5 px-2.5 text-xs font-mono uppercase"
+                    />
+                    <select
+                      value={addSubjScheme}
+                      onChange={(e) => setAddSubjScheme(e.target.value)}
+                      className="neu-input w-full py-1.5 px-2 text-xs"
+                    >
+                      <option value="VTU 2022">VTU 2022 Scheme</option>
+                      <option value="VTU 2021">VTU 2021 Scheme</option>
+                      <option value="VTU 2024">VTU 2024 Scheme</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-[1fr_72px] gap-2">
+                    <input
+                      type="text"
+                      value={addSubjName}
+                      onChange={(e) => setAddSubjName(e.target.value)}
+                      placeholder="Subject Name (e.g. DevOps Engineering)"
+                      className="neu-input w-full py-1.5 px-2.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={addSubjCredits}
+                      onChange={(e) => setAddSubjCredits(Number(e.target.value))}
+                      title="Credits"
+                      className="neu-input w-full py-1.5 px-2 text-xs font-mono text-center"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddCustomSubject}
+                    disabled={addingSubject || !addSubjCode.trim() || !addSubjName.trim()}
+                    className="neu-btn w-full py-2 text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-semibold disabled:opacity-50"
+                  >
+                    {addingSubject ? 'Saving Subject...' : `Save & Select Subject for ${newBranch} Sem ${newSemester}`}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
