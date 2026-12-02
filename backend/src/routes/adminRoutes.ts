@@ -842,4 +842,84 @@ router.get(
   }
 );
 
+router.get(
+  '/db-tables',
+  requireAuth,
+  requireRole(RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const tableMeta = await prisma.$queryRawUnsafe<Array<{ table_name: string }>>(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name;`
+      );
+      const allowedNames = tableMeta.map((t) => t.table_name);
+
+      const stats = await prisma.$queryRawUnsafe<Array<{ table_name: string; row_count: number }>>(
+        `SELECT relname AS table_name, n_live_tup::int AS row_count FROM pg_stat_user_tables WHERE schemaname = 'public' ORDER BY relname;`
+      );
+      const statMap = new Map(stats.map((s) => [s.table_name, s.row_count]));
+
+      const tables = allowedNames.map((name) => ({
+        name,
+        rowCount: statMap.get(name) ?? 0,
+      }));
+
+      const requested = typeof req.query.table === 'string' ? req.query.table.trim() : '';
+      let selectedTable: string | null = null;
+      let columns: string[] = [];
+      let rows: Array<Record<string, any>> = [];
+      let exactCount = 0;
+
+      if (requested) {
+        if (!allowedNames.includes(requested)) {
+          throw new AppError(400, `Unknown table: ${requested}`, 'INVALID_TABLE');
+        }
+        selectedTable = requested;
+        const colRows = await prisma.$queryRawUnsafe<Array<{ column_name: string }>>(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position;`,
+          requested
+        );
+        columns = colRows.map((c) => c.column_name).filter((c) => c !== 'password_hash');
+
+        const safeCols = columns.map((c) => `"${c}"`).join(', ');
+        const [countRes, rawRows] = await Promise.all([
+          prisma.$queryRawUnsafe<Array<{ cnt: number }>>(`SELECT COUNT(*)::int AS cnt FROM "public"."${requested}";`),
+          prisma.$queryRawUnsafe<Array<Record<string, any>>>(
+            `SELECT ${safeCols} FROM "public"."${requested}" LIMIT 50;`
+          ),
+        ]);
+        exactCount = countRes[0]?.cnt ?? 0;
+        rows = rawRows.map((r) => {
+          const copy: Record<string, any> = {};
+          for (const col of columns) {
+            const val = r[col];
+            if (col === 'avatar_url' && typeof val === 'string' && val.length > 60) {
+              copy[col] = '[Profile Photo Stored]';
+            } else if (val instanceof Date) {
+              copy[col] = val.toISOString();
+            } else if (typeof val === 'object' && val !== null) {
+              copy[col] = JSON.stringify(val);
+            } else {
+              copy[col] = val;
+            }
+          }
+          return copy;
+        });
+      }
+
+      res.json({
+        success: true,
+        data: {
+          tables,
+          selectedTable,
+          exactCount,
+          columns,
+          rows,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 export default router;

@@ -11,6 +11,8 @@ import {
   UserPlus,
   BookOpen,
   FileText,
+  Database,
+  RefreshCw,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -116,6 +118,12 @@ export function AdminDashboard() {
   const [metadata, setMetadata] = useState<AdminMetadata | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dbTables, setDbTables] = useState<Array<{ name: string; rowCount: number }>>([]);
+  const [dbSelected, setDbSelected] = useState<string>('users');
+  const [dbColumns, setDbColumns] = useState<string[]>([]);
+  const [dbRows, setDbRows] = useState<Array<Record<string, any>>>([]);
+  const [dbExactCount, setDbExactCount] = useState<number>(0);
+  const [dbLoading, setDbLoading] = useState(false);
 
   // Forms
   const [stForm, setStForm] = useState({ fullName: '', email: '', usn: '', departmentId: '', sectionId: '' });
@@ -181,6 +189,38 @@ export function AdminDashboard() {
     loadAll();
   }, [loadAll]);
 
+  const loadDbTable = useCallback(async (tableName = dbSelected) => {
+    if (user?.role !== 'ADMIN') return;
+    setDbLoading(true);
+    try {
+      const res = await apiRequest<{
+        tables: Array<{ name: string; rowCount: number }>;
+        selectedTable: string | null;
+        exactCount: number;
+        columns: string[];
+        rows: Array<Record<string, any>>;
+      }>(`/api/admin/db-tables?table=${encodeURIComponent(tableName)}`);
+      setDbTables(res.tables);
+      setDbColumns(res.columns);
+      setDbRows(res.rows);
+      setDbExactCount(res.exactCount);
+    } catch (err) {
+      pushToast({
+        title: 'Database Explorer Error',
+        message: err instanceof ApiError ? err.message : 'Unable to load Neon tables',
+        variant: 'error',
+      });
+    } finally {
+      setDbLoading(false);
+    }
+  }, [dbSelected, user?.role]);
+
+  useEffect(() => {
+    if (activeTab === 'database' && user?.role === 'ADMIN') {
+      loadDbTable(dbSelected);
+    }
+  }, [activeTab, dbSelected, user?.role, loadDbTable]);
+
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -242,7 +282,12 @@ export function AdminDashboard() {
       icon: ShieldAlert,
       badge: (overview?.kpis.confirmedIncidents ?? 0) + (overview?.kpis.pendingAppeals ?? 0),
     },
-    ...(user?.role === 'ADMIN' ? [{ id: 'manage', label: 'Campus Directory', icon: Users }] : []),
+    ...(user?.role === 'ADMIN'
+      ? [
+          { id: 'manage', label: 'Campus Directory', icon: Users },
+          { id: 'database', label: 'Neon DB Tables', icon: Database },
+        ]
+      : []),
     { id: 'policies', label: 'Policies & Audit', icon: Settings },
   ];
 
@@ -623,6 +668,107 @@ export function AdminDashboard() {
                       </div>
                     ))}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'database' && user?.role === 'ADMIN' && (
+              <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-5">
+                <div className="liquid-glass rounded-2xl p-4 space-y-2 h-fit">
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200/70 dark:border-white/10">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <Database className="h-3.5 w-3.5 text-emerald-500" /> Neon Tables ({dbTables.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => loadDbTable(dbSelected)}
+                      className="p-1.5 rounded-lg hover:bg-slate-900/5 dark:hover:bg-white/10 text-blue-500"
+                      title="Refresh tables"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${dbLoading ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
+                  <div className="space-y-1 max-h-[480px] overflow-y-auto pr-1">
+                    {dbTables.map((t) => (
+                      <button
+                        key={t.name}
+                        type="button"
+                        onClick={() => setDbSelected(t.name)}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-mono transition-colors ${
+                          dbSelected === t.name
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'hover:bg-slate-900/5 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="truncate">{t.name}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] ${
+                            dbSelected === t.name ? 'bg-white/20 text-white' : 'bg-slate-500/15 text-slate-500'
+                          }`}
+                        >
+                          {t.rowCount}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="liquid-glass rounded-2xl p-5 space-y-3 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-bold font-mono text-slate-900 dark:text-white">
+                        public.{dbSelected}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Live Neon PostgreSQL table preview • {dbExactCount} total row{dbExactCount === 1 ? '' : 's'} (showing up to 50)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => loadDbTable(dbSelected)}
+                      disabled={dbLoading}
+                      className="neu-btn px-3.5 py-2 text-xs bg-blue-600 text-white flex items-center gap-1.5"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${dbLoading ? 'animate-spin' : ''}`} /> Refresh
+                    </button>
+                  </div>
+
+                  {dbLoading ? (
+                    <div className="py-12 text-center text-xs text-slate-500">Loading Neon table rows...</div>
+                  ) : dbRows.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-300/60 dark:border-white/10 rounded-xl">
+                      Table <span className="font-mono font-bold">{dbSelected}</span> currently has 0 rows.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-[500px] border border-slate-200/60 dark:border-white/10 rounded-xl">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 bg-slate-100 dark:bg-slate-900/95 border-b border-slate-200 dark:border-white/10">
+                          <tr>
+                            {dbColumns.map((col) => (
+                              <th key={col} className="py-2.5 px-3 font-mono font-bold text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200/50 dark:divide-white/5">
+                          {dbRows.map((row, idx) => (
+                            <tr key={idx} className="hover:bg-slate-900/5 dark:hover:bg-white/5">
+                              {dbColumns.map((col) => (
+                                <td key={col} className="py-2 px-3 font-mono text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap max-w-[260px] truncate">
+                                  {row[col] === null || row[col] === undefined ? (
+                                    <span className="text-slate-400 italic">null</span>
+                                  ) : (
+                                    String(row[col])
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
