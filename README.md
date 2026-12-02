@@ -1,5 +1,5 @@
 # 🎓 RYMEC AttendX
-### Smart Campus Attendance, VTU Curriculum & Academic Integrity Platform
+### Smart Campus Attendance, VTU 2022 Curriculum & Academic Integrity Platform
 **Rao Bahadur Y. Mahabaleswarappa Engineering College (RYMEC), Ballari**
 
 [![Live Site](https://img.shields.io/badge/Live-rymec--attendx--frontend.vercel.app-000000?logo=vercel)](https://rymec-attendx-frontend.vercel.app)
@@ -9,63 +9,294 @@
 
 ---
 
-## 🌐 Live Deployment
+## 🌐 Live Production & Infrastructure
 
-- **Production Web App & API:** [https://rymec-attendx-frontend.vercel.app](https://rymec-attendx-frontend.vercel.app)
-- **Hosting & Serverless API:** Vercel (`api/index.ts` Express Serverless Functions + Vite React SPA)
-- **Database Engine:** Neon Cloud Serverless PostgreSQL (`RYMEC-AttendX`) via Prisma ORM
-- **Email OTP Dispatch:** Gmail SMTP (SSL 465) for registration & password recovery verification
-
----
-
-## ✨ Key Features
-
-1. **Streamlined Authentication & Separate Registration:**
-   - **Direct Login:** Instant email + password sign-in for all verified accounts without repetitive OTP prompts on every login, complete with **password visibility (`Eye` / `EyeOff`) toggles** across all password fields.
-   - **Separate Student & Faculty Registration:** Dedicated **Student Register** and **Faculty Register** flows on the login dashboard with 6-digit email OTP verification, automatic section/department assignment, and optional profile photo upload.
-   - **Forgot Password Recovery:** Self-service 6-digit email OTP password reset flow.
-2. **Unified Account Profile & Photo Management:**
-   - Available across **all roles** (`STUDENT`, `FACULTY`, `DEPT_ADMIN`, `ADMIN`) via the top-bar profile button.
-   - Upload, change, or remove profile photos (client-side compressed), update personal details (`Full Name`, `Phone`, `Accommodation` / `Designation`), and change passwords securely.
-3. **Full VTU 2022 Scheme Engineering Curriculum:**
-   - Pre-seeded across **8 engineering branches** (`CSE`, `ISE`, `DS`, `CYBER`, `ECE`, `EEE`, `MECH`, `CIVIL`), **Semesters 1–8**, and **256 sections** (Sections A–D) with **326 VTU subjects**.
-   - **Faculty Inline Subject Creation:** If a subject is missing while starting a class session, faculty can add it (`code`, `name`, `scheme`, `credits`) directly inside the **Start New Class Session** modal and launch immediately.
-   - **Section Roster Collection:** Registered students are automatically grouped by Branch, Semester, and Section in the Faculty Dashboard.
-4. **Cryptographic 90-Second Dynamic Attendance & Zero-Trust Approval:**
-   - Faculty generate HMAC-SHA256 hashed 6-character rotating codes valid for 90 seconds.
-   - Student code submissions enter a strict `PENDING` queue requiring faculty verification in the **Live Approval Center** before marking `PRESENT` or `ABSENT`.
-   - Real-time cloud sync (`Cache-Control: no-store` + automatic polling / Socket.IO in local dev) ensures instant reflection of sessions, codes, approvals, and curriculum updates.
-5. **Anti-Proxy Integrity & Student Appeals:**
-   - Evaluates device fingerprint binding, campus Wi-Fi/subnet signals, and barcode scans, with progressive escalation and a formal student grievance appeal workflow.
+- **Live Web App & API:** [https://rymec-attendx-frontend.vercel.app](https://rymec-attendx-frontend.vercel.app)
+- **Hosting & Serverless Compute:** Vercel (`api/index.ts` Express Serverless Functions + Vite React 18 SPA)
+- **Database Engine:** Neon Serverless PostgreSQL (`RYMEC-AttendX`, `23` relational tables via Prisma ORM)
+- **Email OTP Dispatch:** Gmail SMTP (SSL 465) for Student/Faculty registration verification and password recovery
 
 ---
 
-## 🏗️ Architecture
+## 1. End-to-End Full-Stack System Architecture
 
 ```mermaid
 flowchart TD
-    Clients["Student / Faculty / HOD / Admin Browsers\n(React 18 + Liquid Glass UI)"] --> VercelCDN["Vercel Edge & Static SPA"]
-    VercelCDN -->|/api/*| ExpressFn["Vercel Serverless Express API (api/index.ts)"]
-    ExpressFn --> Auth["/api/auth (Direct Login, Student & Faculty Register, Profile, Reset)"]
-    ExpressFn --> Sessions["/api/sessions (90s Dynamic Codes, Approval Center, Finalize)"]
-    ExpressFn --> Student["/api/student (Dashboard, Simulator, Appeals)"]
-    ExpressFn --> Admin["/api/admin (VTU Curriculum, Metadata, Policies, Audit)"]
-    ExpressFn --> Integrity["/api/integrity (Proxy Alerts & Escalation)"]
-    Auth --> SMTP["Gmail SMTP (Registration & Password Reset OTPs)"]
-    ExpressFn --> Prisma["Prisma ORM (v5.22)"]
-    Prisma --> Neon[("Neon Serverless PostgreSQL")]
+    subgraph Clients["1. Client Layer (Liquid Glass + Claymorphism UI)"]
+        Stu["Student Browser / Mobile"]
+        Fac["Faculty Classroom PC / Tablet"]
+        HOD["Department Admin (HOD)"]
+        Adm["Super Admin Console"]
+    end
+
+    subgraph Edge["2. Vercel Edge & Static Delivery"]
+        CDN["Vercel Global Edge Network"]
+        SPA["React 18 + Vite Production Bundle"]
+    end
+
+    subgraph Serverless["3. Vercel Serverless Express API (/api/*)"]
+        Entry["api/index.ts + backend/src/app.ts\n(Helmet, CORS, Cache-Control: no-store)"]
+        AuthAPI["/api/auth\nDirect Login, Student & Faculty Register,\nForgot Password, Profile & Avatar"]
+        SessionAPI["/api/sessions\nCreate Session, 90s Code Gen,\nApproval Center, Bulk Review, Finalize"]
+        StudentAPI["/api/student\nDashboard, Simulator, Appeals"]
+        IntegrityAPI["/api/integrity\nProxy Alerts, Incidents, Escalation"]
+        AdminAPI["/api/admin\nKPIs, VTU Metadata, Add Subject,\nPolicies, Audit Logs, Neon DB Explorer"]
+        NotifAPI["/api/notifications\nIn-App Alerts & Read Tracking"]
+    end
+
+    subgraph Services["4. Security, Crypto & Notification Services"]
+        JWT["JWT Auth + RBAC Middleware"]
+        Crypto["HMAC-SHA256 6-Char Code Engine\n(90s TTL + Constant-Time Verify)"]
+        Mailer["Nodemailer Gmail SMTP (SSL 465)"]
+        Risk["Anti-Proxy & Anomaly Scoring Engine"]
+        Audit["Immutable AuditLog Service"]
+    end
+
+    subgraph Data["5. Neon Serverless PostgreSQL"]
+        Prisma["Prisma ORM v5.22"]
+        Neon[("Neon PostgreSQL (neondb)\n23 Relational Tables")]
+    end
+
+    Stu --> CDN
+    Fac --> CDN
+    HOD --> CDN
+    Adm --> CDN
+    CDN --> SPA
+    SPA -->|"HTTPS JSON (cache: no-store)"| Entry
+    Entry --> AuthAPI
+    Entry --> SessionAPI
+    Entry --> StudentAPI
+    Entry --> IntegrityAPI
+    Entry --> AdminAPI
+    Entry --> NotifAPI
+
+    AuthAPI --> JWT
+    AuthAPI --> Mailer
+    SessionAPI --> Crypto
+    SessionAPI --> Risk
+    AuthAPI --> Audit
+    SessionAPI --> Audit
+    AdminAPI --> Audit
+
+    AuthAPI --> Prisma
+    SessionAPI --> Prisma
+    StudentAPI --> Prisma
+    IntegrityAPI --> Prisma
+    AdminAPI --> Prisma
+    NotifAPI --> Prisma
+    Prisma --> Neon
 ```
 
 ---
 
-## 🗄️ Database Models (Prisma + Neon PostgreSQL)
+## 2. Frontend Component & State Architecture
 
-- `User` (`avatarUrl`, credentials, role & department relations) & `Role` (`ADMIN`, `DEPT_ADMIN`, `FACULTY`, `STUDENT`)
-- `Department`, `Semester`, `Section`, `Subject`, `Enrollment`, `Timetable`
-- `Faculty`, `Student`, `StudentDevice`
-- `ClassSession`, `AttendanceCode`, `AttendanceRequest`, `AttendanceRecord`, `AttendanceEntryLog`
-- `ProxyAlert`, `AttendanceIncident`, `StudentAppeal`, `AttendancePolicy`
-- `Notification`, `AuditLog`
+```mermaid
+flowchart TD
+    Main["main.tsx -> App.tsx"] --> ThemeCtx["ThemeContext\n(Light / Dark Mode + Blended Select CSS)"]
+    Main --> AuthCtx["AuthContext\n(JWT Session, User Profile, Toasts, Cloud Sync)"]
+
+    AuthCtx -->|"Unauthenticated"| LoginPage["LoginPage.tsx"]
+    LoginPage --> LoginTab["Login Tab\n(Email + Password + Eye Toggle + Forgot Password)"]
+    LoginPage --> StuRegTab["Student Register Tab\n(USN, Branch, Sem, Sec, Accommodation,\nPhoto Upload, Eye Toggle, Email OTP)"]
+    LoginPage --> FacRegTab["Faculty Register Tab\n(Employee Code, Branch, Designation,\nPhoto Upload, Eye Toggle, Email OTP)"]
+
+    AuthCtx -->|"Authenticated"| Shell["AppShell.tsx\n(Sticky Glass Navbar, Notifications,\nAvatar Pill, Mobile Drawer)"]
+    Shell --> ProfileModal["ProfileModal.tsx\n(Edit Name, Phone, Designation/Accommodation,\nCompress & Save Avatar, Change Password)"]
+
+    Shell -->|"Role: STUDENT"| StuDash["StudentDashboard.tsx\n(6-Char Code Entry, QR/Wi-Fi Signal,\nAttendance Simulator & Calendar, Appeals)"]
+    Shell -->|"Role: FACULTY"| FacDash["FacultyDashboard.tsx\n(Branch/Sem/Sec Session Modal,\nInline +Add Subject, Section Student Directory)"]
+    FacDash --> ApprovalCenter["LiveApprovalCenter.tsx\n(DynamicCodePanel 90s Ring,\nApprove / Reject / Bulk / Finalize / CSV)"]
+    Shell -->|"Role: ADMIN / DEPT_ADMIN"| AdmDash["AdminDashboard.tsx\n(KPIs, AI Insights, Campus Directory,\nPolicies & Audit, Neon DB Tables Explorer)"]
+```
+
+---
+
+## 3. Authentication, Separate Registration & Profile Architecture
+
+### 3A. Direct Login & Password Visibility
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Student / Faculty / Admin
+    participant UI as LoginPage (Eye Toggle Enabled)
+    participant API as POST /api/auth/login
+    participant DB as Neon PostgreSQL
+
+    U->>UI: Enter Email & Password (optional Eye show/hide)
+    UI->>API: POST /api/auth/login { email, password }
+    API->>DB: Lookup User + Role + Department + Profile
+    API->>API: Verify bcrypt password hash
+    API->>DB: Update lastLoginAt & record USER_LOGIN AuditLog
+    API-->>UI: { require2FA: false, token: JWT, user (with avatarUrl) }
+    UI->>U: Direct redirect to Role Dashboard (no login OTP needed)
+```
+
+### 3B. Separate Student & Faculty Registration + Photo Onboarding
+```mermaid
+flowchart LR
+    Choice{"Registration Tab"} -->|"Student Register"| StuForm["Name, USN, Email, Branch, Sem, Sec,\nAccommodation, Password + Optional Photo"]
+    Choice -->|"Faculty Register"| FacForm["Name, Employee Code, Email, Branch,\nDesignation, Phone, Password + Optional Photo"]
+
+    StuForm -->|"POST /api/auth/register"| OTP1["6-Digit OTP via Gmail SMTP"]
+    FacForm -->|"POST /api/auth/register-faculty"| OTP2["6-Digit OTP via Gmail SMTP"]
+
+    OTP1 -->|"POST /api/auth/verify-registration\n(+ compressed avatarUrl)"| ProvisionStu["Create User + Student + Device\n+ Auto-Enroll Semester Subjects"]
+    OTP2 -->|"POST /api/auth/verify-faculty-registration\n(+ compressed avatarUrl)"| ProvisionFac["Create User + Faculty Profile\nin Selected Department"]
+
+    ProvisionStu --> JWT1["Return Auth JWT + Enter Student Dashboard"]
+    ProvisionFac --> JWT2["Return Auth JWT + Enter Faculty Dashboard"]
+```
+
+### 3C. Unified Account Profile & Photo Update (`ProfileModal`)
+```mermaid
+flowchart LR
+    Trigger["Click Avatar / Name in AppShell"] --> Modal["ProfileModal.tsx"]
+    Modal --> Photo["avatar.ts: resizeAvatarFile(file, 256px)\nClient-Side Canvas JPEG Compression"]
+    Modal --> Details["Edit Full Name, Phone,\nAccommodation or Designation"]
+    Modal --> Password["Optional Password Change\n(Current + New Password with Eye Toggles)"]
+    Photo --> Save["PUT /api/auth/profile"]
+    Details --> Save
+    Password --> Save
+    Save --> DBUpdate["Update User + Student/Faculty in Neon DB"]
+    DBUpdate --> SyncUI["Update AuthContext User State Immediately"]
+```
+
+---
+
+## 4. VTU 2022 Curriculum & Faculty Session Creation Architecture
+
+- **8 Branches:** `CSE`, `ISE`, `DS` (Data Science), `CYBER` (Cyber Security), `ECE`, `EEE`, `MECH`, `CIVIL`
+- **Coverage:** Semesters `1–8` (`256` sections across `A–D`, `326` pre-seeded VTU 2022 Scheme subjects)
+
+```mermaid
+flowchart TD
+    OpenModal["Faculty Clicks Start New Class Session"] --> Selectors["Select Branch, Semester & Section (A-D)\n+ Classroom Number"]
+    Selectors --> Filter["Filter VTU Subjects for Branch + Semester"]
+    Filter --> Check{"Subject Present\nin Dropdown?"}
+    Check -->|"Yes"| Pick["Select VTU Subject"]
+    Check -->|"No (Missing Subject)"| InlineAdd["Click + Add Missing Subject\nEnter Code, Name, Scheme, Credits"]
+    InlineAdd -->|"POST /api/admin/subjects"| SaveSubj["Create Subject in Neon DB\n+ Auto-Enroll Matching Students"]
+    SaveSubj --> Optimistic["Optimistic UI Update + Auto-Select New Subject"]
+    Pick --> Launch["Click Launch Session (POST /api/sessions)"]
+    Optimistic --> Launch
+    Launch --> Enroll["Upsert Section + Auto-Enroll Section Students"]
+    Enroll --> Center["Open LiveApprovalCenter for New Session"]
+```
+
+---
+
+## 5. 90-Second Dynamic Code & Zero-Trust Attendance Workflow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Fac as Faculty Member
+    participant LAC as LiveApprovalCenter
+    participant API as Express Sessions API
+    participant DB as Neon PostgreSQL
+    participant StuUI as StudentDashboard (SixCharCodeInput)
+    actor Stu as Student
+
+    Fac->>LAC: Click Generate Code
+    LAC->>API: POST /api/sessions/:id/generate-code
+    API->>API: Generate random 6-char code + HMAC-SHA256 hash
+    API->>DB: Store AttendanceCode (90s TTL) + Set VERIFICATION_OPEN
+    API-->>LAC: Return plaintext code + expiresAt (90s ring)
+    StuUI->>API: Auto-poll /api/student/dashboard (every 5s)
+    API-->>StuUI: Show active code window & countdown
+    Stu->>StuUI: Enter 6-char code + device fingerprint + Wi-Fi signal
+    StuUI->>API: POST /api/sessions/:id/submit-code
+    API->>API: Verify HMAC hash, expiry & anti-proxy signals
+    API->>DB: Create AttendanceRequest (status = PENDING)
+    LAC->>API: Auto-poll /approval-center (every 4s)
+    API-->>LAC: Display student submission + risk badges
+    Fac->>LAC: Verify physical presence -> Approve / Bulk Approve / Reject
+    Fac->>LAC: Click Finalize Session
+    LAC->>API: POST /api/sessions/:id/finalize
+    API->>DB: Mark APPROVED -> PRESENT, Non-Submitters -> ABSENT
+```
+
+---
+
+## 6. Anti-Proxy Integrity, Progressive Escalation & Appeals
+
+```mermaid
+flowchart TD
+    Submit["Student Code Submission"] --> Signals["Evaluate Device Binding, Subnet IP,\nEntry Barcode & Timing"]
+    Signals --> Score{"Anomaly / Risk\nScore >= 0.65?"}
+    Score -->|"Yes"| Alert["Create ProxyAlert (HIGH Severity)"]
+    Score -->|"No"| Queue["Enter Faculty PENDING Queue"]
+    Alert --> Queue
+
+    Queue --> Review{"Faculty Review"}
+    Review -->|"Approve"| Present["Finalized as PRESENT"]
+    Review -->|"Reject / Flag Proxy"| Incident["Create AttendanceIncident"]
+
+    Incident --> Escalate{"Prior Confirmed\nIncidents Count"}
+    Escalate -->|"0"| T1["Tier 1: WARNING"]
+    Escalate -->|"1"| T2["Tier 2: FACULTY AUDIT"]
+    Escalate -->|"2"| T3["Tier 3: HOD ESCALATION"]
+    Escalate -->|">= 3"| T4["Tier 4: PARENT NOTIFICATION"]
+
+    Incident --> Appeal["Student Submits Grievance Appeal"]
+    Appeal --> HODReview{"Faculty / HOD Decision"}
+    HODReview -->|"Approved"| Excused["Attendance Restored to EXCUSED"]
+    HODReview -->|"Denied"| Upheld["Incident Upheld"]
+```
+
+---
+
+## 7. Serverless Cloud Sync & Admin Neon DB Explorer Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sync["Zero-Stale Serverless Sync"]
+        ClientFetch["frontend/src/lib/api.ts\n(fetch cache: no-store)"] -->|"Every API Call"| ApiHeaders["backend/src/app.ts\n(Cache-Control: no-store)"]
+        ApiHeaders --> DirectPG["Direct Neon DB Queries\n(No cross-lambda stale cache)"]
+        DirectPG --> Poll["Automatic Foreground Polling\n4s Approval / 5s Student / 6s Faculty"]
+    end
+
+    subgraph Explorer["Admin Neon DB Tables Explorer"]
+        Admin["AdminDashboard -> Neon DB Tables Tab"] -->|"GET /api/admin/db-tables?table=..."| Guard["requireAuth + RoleName.ADMIN\n+ information_schema Table Allowlist"]
+        Guard --> Redact["Strip password_hash &\nSummarize Long avatar_url"]
+        Redact --> TableUI["Render All 23 Live Neon Tables &\nRow Counts Inside Production Site"]
+    end
+```
+
+---
+
+## 8. Database Entity-Relationship Diagram (23 Models)
+
+```mermaid
+erDiagram
+    Role ||--o{ User : assigns
+    Department ||--o{ User : belongs_to
+    Department ||--o{ Section : has
+    Department ||--o{ Subject : offers
+    Semester ||--o{ Section : groups
+    Semester ||--o{ Subject : schedules
+
+    User ||--o| Student : profile
+    User ||--o| Faculty : profile
+    Section ||--o{ Student : enrolls
+    Student ||--o{ StudentDevice : binds
+    Student ||--o{ Enrollment : registers
+    Subject ||--o{ Enrollment : includes
+
+    Subject ||--o{ ClassSession : conducts
+    Section ||--o{ ClassSession : attends
+    Faculty ||--o{ ClassSession : teaches
+
+    ClassSession ||--o{ AttendanceCode : issues
+    ClassSession ||--o{ AttendanceRequest : receives
+    ClassSession ||--o{ AttendanceRecord : finalizes
+    ClassSession ||--o{ ProxyAlert : flags
+
+    Student ||--o{ AttendanceIncident : receives
+    AttendanceIncident ||--o{ StudentAppeal : challenges
+    User ||--o{ AuditLog : records
+```
 
 ---
 
@@ -78,7 +309,7 @@ Master password for seeded institutional accounts: **`AttendX@2026`**
 | **Faculty (Primary)** | `prof.ananya@rymec.edu.in` | Dr. Ananya Rao • Associate Professor (CSE) |
 | **Faculty (Secondary)** | `prof.vikram@rymec.edu.in` | Prof. Vikram Kulkarni • Assistant Professor (CSE) |
 | **Department Admin** | `hod.cse@rymec.edu.in` | Dr. Kavitha Murthy • HOD Computer Science |
-| **Super Administrator** | `admin@rymec.edu.in` | Dr. Rajeshwar Deshmukh • Institution Admin |
+| **Super Administrator** | `admin@rymec.edu.in` | Dr. Rajeshwar Deshmukh • Institution Admin (includes **Neon DB Tables** Explorer) |
 
 > Students and new faculty can self-register directly from the **Student Register** and **Faculty Register** tabs on the login page.
 
