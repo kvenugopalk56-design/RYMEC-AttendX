@@ -115,6 +115,7 @@ model User {
   passwordHash String    @map("password_hash")
   fullName     String    @map("full_name")
   phone        String?
+  avatarUrl    String?   @map("avatar_url") @db.Text
   roleId       String    @map("role_id")
   departmentId String?   @map("department_id")
   isActive     Boolean   @default(true) @map("is_active")

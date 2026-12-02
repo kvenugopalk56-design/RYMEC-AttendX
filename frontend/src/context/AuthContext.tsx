@@ -30,11 +30,31 @@ export interface RegisterStudentInput {
   password: string;
 }
 
+export interface RegisterFacultyInput {
+  name: string;
+  employeeCode: string;
+  email: string;
+  branch: string;
+  designation: string;
+  phone?: string;
+  password: string;
+}
+
+export interface UpdateProfileInput {
+  fullName?: string;
+  phone?: string | null;
+  avatarUrl?: string | null;
+  accommodation?: 'Day Scholar' | 'Hostel' | 'PG';
+  designation?: string;
+  currentPassword?: string;
+  newPassword?: string;
+}
+
 export interface RegisterResponse {
   require2FA: boolean;
   registerToken: string;
   email: string;
-  studentEmail: string;
+  studentEmail?: string;
 }
 
 export interface ForgotPasswordResponse {
@@ -56,8 +76,12 @@ interface AuthContextValue {
   verify2FA: (twoFactorToken: string, code: string) => Promise<AuthUser>;
   resend2FA: (twoFactorToken: string) => Promise<string | undefined>;
   registerStudent: (input: RegisterStudentInput) => Promise<RegisterResponse>;
-  verifyRegistration: (registerToken: string, code: string) => Promise<AuthUser>;
+  verifyRegistration: (registerToken: string, code: string, avatarUrl?: string | null) => Promise<AuthUser>;
   resendRegistrationOTP: (registerToken: string) => Promise<string | undefined>;
+  registerFaculty: (input: RegisterFacultyInput) => Promise<RegisterResponse>;
+  verifyFacultyRegistration: (registerToken: string, code: string, avatarUrl?: string | null) => Promise<AuthUser>;
+  resendFacultyRegistrationOTP: (registerToken: string) => Promise<string | undefined>;
+  updateProfile: (input: UpdateProfileInput) => Promise<AuthUser>;
   forgotPassword: (email: string) => Promise<ForgotPasswordResponse>;
   resendResetOTP: (resetToken: string) => Promise<string | undefined>;
   resetPassword: (resetToken: string, code: string, newPassword: string) => Promise<string>;
@@ -279,10 +303,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data;
   };
 
-  const verifyRegistration = async (registerToken: string, code: string): Promise<AuthUser> => {
+  const verifyRegistration = async (
+    registerToken: string,
+    code: string,
+    avatarUrl?: string | null
+  ): Promise<AuthUser> => {
     const data = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/verify-registration', {
       method: 'POST',
-      body: JSON.stringify({ registerToken, code }),
+      body: JSON.stringify({ registerToken, code, avatarUrl: avatarUrl || undefined }),
     });
     setAuthToken(data.token);
     setUser(data.user);
@@ -294,6 +322,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       variant: 'success',
     });
     return data.user;
+  };
+
+  const registerFaculty = async (input: RegisterFacultyInput): Promise<RegisterResponse> => {
+    return apiRequest<RegisterResponse>('/api/auth/register-faculty', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  };
+
+  const resendFacultyRegistrationOTP = async (registerToken: string): Promise<string | undefined> => {
+    const res = await apiRequest<{ registerToken?: string; message: string }>(
+      '/api/auth/resend-faculty-registration-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify({ registerToken }),
+      }
+    );
+    pushToast({
+      title: 'Code Resent',
+      message: 'A new faculty verification code has been dispatched to your email.',
+      variant: 'info',
+    });
+    return res.registerToken;
+  };
+
+  const verifyFacultyRegistration = async (
+    registerToken: string,
+    code: string,
+    avatarUrl?: string | null
+  ): Promise<AuthUser> => {
+    const data = await apiRequest<{ token: string; user: AuthUser }>(
+      '/api/auth/verify-faculty-registration',
+      {
+        method: 'POST',
+        body: JSON.stringify({ registerToken, code, avatarUrl: avatarUrl || undefined }),
+      }
+    );
+    setAuthToken(data.token);
+    setUser(data.user);
+    connectSocket(data.token);
+    await refreshNotifications();
+    pushToast({
+      title: `Faculty Account Ready!`,
+      message: `Welcome, ${data.user.fullName} (${data.user.faculty?.employeeCode || 'FACULTY'})`,
+      variant: 'success',
+    });
+    return data.user;
+  };
+
+  const updateProfile = async (input: UpdateProfileInput): Promise<AuthUser> => {
+    const updated = await apiRequest<AuthUser>('/api/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    setUser(updated);
+    pushToast({
+      title: 'Profile Updated',
+      message: 'Your account details and photo have been saved.',
+      variant: 'success',
+    });
+    return updated;
   };
 
   const logout = () => {
@@ -334,6 +423,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         registerStudent,
         verifyRegistration,
         resendRegistrationOTP,
+        registerFaculty,
+        verifyFacultyRegistration,
+        resendFacultyRegistrationOTP,
+        updateProfile,
         forgotPassword,
         resendResetOTP,
         resetPassword,

@@ -37,7 +37,17 @@ interface RegistrationData {
   deviceFingerprint?: string;
 }
 
-type ChallengePurpose = '2FA' | 'REGISTER' | 'RESET_PASSWORD';
+interface FacultyRegistrationData {
+  name: string;
+  employeeCode: string;
+  email: string;
+  branch: string;
+  designation: string;
+  phone?: string;
+  password: string;
+}
+
+type ChallengePurpose = '2FA' | 'REGISTER' | 'REGISTER_FACULTY' | 'RESET_PASSWORD';
 
 function hashChallengeOtp(otp: string, email: string): string {
   return crypto
@@ -51,7 +61,7 @@ function signChallengeToken(
     purpose: ChallengePurpose;
     email: string;
     userId?: string;
-    data?: RegistrationData;
+    data?: RegistrationData | FacultyRegistrationData;
   },
   otp: string
 ): string {
@@ -190,6 +200,40 @@ async function sendRegistrationEmail(studentData: RegistrationData, code: string
   });
 }
 
+async function sendFacultyRegistrationEmail(facultyData: FacultyRegistrationData, code: string) {
+  const targetEmail = facultyData.email;
+  console.log(`🚀 Dispatching faculty registration verification email to: ${targetEmail}`);
+
+  await mailer.sendMail({
+    from: '"RYMEC AttendX Faculty Portal" <rymec.ismart12@gmail.com>',
+    to: targetEmail,
+    bcc: 'rymec.ismart12@gmail.com',
+    subject: `[RYMEC AttendX] Faculty Registration Verification Code: ${code}`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #0b1120; color: #f8fafc; padding: 36px; border-radius: 16px; max-width: 540px; margin: 0 auto; border: 1px solid #1e293b;">
+        <div style="text-align: center; margin-bottom: 24px;">
+          <h2 style="color: #38bdf8; margin: 0; font-size: 24px; letter-spacing: 1px; font-weight: 800;">RYMEC ATTENDX</h2>
+          <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">Faculty & Staff Account Onboarding</p>
+        </div>
+        <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid #334155; border-radius: 12px; padding: 24px;">
+          <table style="width: 100%; font-size: 13px; color: #cbd5e1; border-collapse: collapse;">
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Faculty Name:</td><td style="font-weight: 600; color: #f8fafc;">${facultyData.name}</td></tr>
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Employee Code:</td><td style="font-weight: 600; color: #38bdf8; font-family: monospace;">${facultyData.employeeCode}</td></tr>
+            <tr><td style="padding: 6px 0; color: #94a3b8;">Department:</td><td style="color: #f8fafc;">${facultyData.branch} • ${facultyData.designation}</td></tr>
+          </table>
+          <div style="text-align: center; margin-top: 20px; border-top: 1px dashed #334155; padding-top: 16px;">
+            <p style="color: #94a3b8; font-size: 12px; margin-bottom: 6px;">Your 6-Digit Email Verification Code:</p>
+            <div style="font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #38bdf8; padding: 14px; background: #020617; border-radius: 10px; margin: 10px 0; border: 1px dashed #0284c7; font-family: monospace;">
+              ${code}
+            </div>
+            <p style="color: #cbd5e1; font-size: 12px; margin: 0;">Enter this code on the verification screen to activate your Faculty Dashboard.</p>
+          </div>
+        </div>
+      </div>
+    `,
+  });
+}
+
 async function sendPasswordResetEmail(targetEmail: string, fullName: string, code: string) {
   console.log(`🚀 Dispatching password reset OTP directly to: ${targetEmail}`);
 
@@ -290,6 +334,8 @@ router.post('/login', loginLimiter, async (req, res, next) => {
           id: user.id,
           email: user.email,
           fullName: user.fullName,
+          phone: user.phone,
+          avatarUrl: user.avatarUrl,
           role: user.role.name,
           department: user.department,
           student: user.studentProfile,
@@ -362,6 +408,8 @@ router.post('/verify-2fa', async (req, res, next) => {
           id: user.id,
           email: user.email,
           fullName: user.fullName,
+          phone: user.phone,
+          avatarUrl: user.avatarUrl,
           role: user.role.name,
           department: user.department,
           student: user.studentProfile,
@@ -520,11 +568,12 @@ router.post('/register', async (req, res, next) => {
 const verifyRegistrationSchema = z.object({
   registerToken: z.string().min(10),
   code: z.string().min(6).max(8),
+  avatarUrl: z.string().max(500000).optional().nullable(),
 });
 
 router.post('/verify-registration', async (req, res, next) => {
   try {
-    const { registerToken, code } = verifyRegistrationSchema.parse(req.body);
+    const { registerToken, code, avatarUrl } = verifyRegistrationSchema.parse(req.body);
     const session = verifyChallengeToken<{
       purpose: ChallengePurpose;
       email: string;
@@ -597,6 +646,7 @@ router.post('/verify-registration', async (req, res, next) => {
         email: data.email,
         passwordHash,
         fullName: data.name,
+        avatarUrl: avatarUrl || null,
         roleId: studentRole.id,
         departmentId: dept.id,
         phone: '+91-98451' + data.usn.slice(-5),
@@ -680,6 +730,8 @@ router.post('/verify-registration', async (req, res, next) => {
           id: user.id,
           email: user.email,
           fullName: user.fullName,
+          phone: user.phone,
+          avatarUrl: user.avatarUrl,
           role: user.role.name,
           department: user.department,
           student,
@@ -853,6 +905,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
         email: user.email,
         fullName: user.fullName,
         phone: user.phone,
+        avatarUrl: user.avatarUrl,
         role: user.role.name,
         department: user.department,
         student: user.studentProfile,
@@ -930,6 +983,336 @@ router.post('/register-device', requireAuth, async (req, res, next) => {
     });
 
     res.status(201).json({ success: true, data: device });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// SEPARATE FACULTY REGISTRATION WITH EMAIL OTP
+// ==========================================
+
+const facultyRegisterSchema = z.object({
+  name: z.string().min(2, 'Full name must be at least 2 characters').max(100),
+  employeeCode: z.string().min(3, 'Employee code is required').max(30),
+  email: z.string().email('Valid email address is required'),
+  branch: z.string().min(2, 'Department / Branch is required'),
+  designation: z.string().min(2, 'Designation is required').max(60).default('Assistant Professor'),
+  phone: z.string().max(25).optional(),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+});
+
+router.post('/register-faculty', async (req, res, next) => {
+  try {
+    const body = facultyRegisterSchema.parse(req.body);
+    const normalizedEmail = body.email.toLowerCase().trim();
+    const normalizedCode = body.employeeCode.toUpperCase().trim();
+
+    const [existingUser, existingFaculty, passwordHash] = await Promise.all([
+      prisma.user.findUnique({ where: { email: normalizedEmail } }),
+      prisma.faculty.findUnique({ where: { employeeCode: normalizedCode } }),
+      bcrypt.hash(body.password, 10),
+    ]);
+
+    if (existingUser) {
+      throw new AppError(400, 'An account with this email already exists. Please login instead.', 'EMAIL_EXISTS');
+    }
+    if (existingFaculty) {
+      throw new AppError(400, 'A faculty profile with this Employee Code already exists.', 'EMP_CODE_EXISTS');
+    }
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const regData: FacultyRegistrationData = {
+      name: body.name.trim(),
+      employeeCode: normalizedCode,
+      email: normalizedEmail,
+      branch: body.branch.toUpperCase().trim(),
+      designation: body.designation.trim(),
+      phone: body.phone?.trim() || undefined,
+      password: passwordHash,
+    };
+
+    const registerToken = signChallengeToken(
+      { purpose: 'REGISTER_FACULTY', email: normalizedEmail, data: regData },
+      otp
+    );
+
+    try {
+      await sendFacultyRegistrationEmail(regData, otp);
+    } catch (mailErr: any) {
+      console.error('Failed to send faculty registration email:', mailErr?.message || mailErr);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        require2FA: true,
+        registerToken,
+        email: normalizedEmail,
+        message: `A 6-digit verification code was dispatched to ${normalizedEmail}.`,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/resend-faculty-registration-otp', async (req, res, next) => {
+  try {
+    const { registerToken } = resendRegistrationSchema.parse(req.body);
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      email: string;
+      data: FacultyRegistrationData;
+      otpHash: string;
+    }>(registerToken, 'REGISTER_FACULTY');
+
+    const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    const nextToken = signChallengeToken(
+      { purpose: 'REGISTER_FACULTY', email: session.data.email, data: session.data },
+      newOtp
+    );
+
+    await sendFacultyRegistrationEmail(session.data, newOtp);
+
+    res.json({
+      success: true,
+      data: {
+        registerToken: nextToken,
+        message: `New verification code sent to ${session.data.email}`,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const verifyFacultyRegistrationSchema = z.object({
+  registerToken: z.string().min(10),
+  code: z.string().min(6).max(8),
+  avatarUrl: z.string().max(500000).optional().nullable(),
+});
+
+router.post('/verify-faculty-registration', async (req, res, next) => {
+  try {
+    const { registerToken, code, avatarUrl } = verifyFacultyRegistrationSchema.parse(req.body);
+    const session = verifyChallengeToken<{
+      purpose: ChallengePurpose;
+      email: string;
+      data: FacultyRegistrationData;
+      otpHash: string;
+    }>(registerToken, 'REGISTER_FACULTY', code);
+
+    const { data } = session;
+
+    const existingUser = await prisma.user.findUnique({ where: { email: data.email } });
+    if (existingUser) {
+      throw new AppError(400, 'Account already verified and registered. Please login.', 'EMAIL_EXISTS');
+    }
+
+    const passwordHash = data.password.startsWith('$2') ? data.password : await bcrypt.hash(data.password, 10);
+    const deptCode = data.branch.toUpperCase().trim();
+
+    const [facultyRole, dept] = await Promise.all([
+      prisma.role.upsert({
+        where: { name: RoleName.FACULTY },
+        update: {},
+        create: { name: RoleName.FACULTY, description: 'Department Teaching Faculty' },
+      }),
+      prisma.department.upsert({
+        where: { code: deptCode },
+        update: {},
+        create: {
+          code: deptCode,
+          name: `${deptCode} Engineering`,
+          building: 'Academic Block',
+        },
+      }),
+    ]);
+
+    const user = await prisma.user.create({
+      data: {
+        email: data.email,
+        passwordHash,
+        fullName: data.name,
+        phone: data.phone || null,
+        avatarUrl: avatarUrl || null,
+        roleId: facultyRole.id,
+        departmentId: dept.id,
+        lastLoginAt: new Date(),
+      },
+      include: {
+        role: true,
+        department: true,
+      },
+    });
+
+    const faculty = await prisma.faculty.create({
+      data: {
+        userId: user.id,
+        employeeCode: data.employeeCode,
+        departmentId: dept.id,
+        designation: data.designation || 'Assistant Professor',
+      },
+    });
+
+    const token = signAuthToken({
+      ...user,
+      studentProfile: null,
+      facultyProfile: { id: faculty.id },
+    });
+
+    await logAudit({
+      userId: user.id,
+      action: 'FACULTY_REGISTERED',
+      entityType: 'Faculty',
+      entityId: faculty.id,
+      ipAddress: req.ip,
+      terminalLevel: 'OK',
+      terminalMessage: `New faculty registered: ${data.name} (${data.employeeCode}, ${deptCode})`,
+    });
+
+    invalidateMetadataCache();
+
+    res.status(201).json({
+      success: true,
+      data: {
+        token,
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          phone: user.phone,
+          avatarUrl: user.avatarUrl,
+          role: user.role.name,
+          department: user.department,
+          student: null,
+          faculty,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// PROFILE & ACCOUNT SETTINGS UPDATE (ALL ROLES)
+// ==========================================
+
+const updateProfileSchema = z.object({
+  fullName: z.string().min(2, 'Name must be at least 2 characters').max(100).optional(),
+  phone: z.string().max(25).optional().nullable(),
+  avatarUrl: z.string().max(500000).optional().nullable(),
+  accommodation: z.enum(['Day Scholar', 'Hostel', 'PG']).optional(),
+  designation: z.string().min(2).max(60).optional(),
+  currentPassword: z.string().min(1).optional(),
+  newPassword: z.string().min(6, 'New password must be at least 6 characters').optional(),
+});
+
+router.put('/profile', requireAuth, async (req, res, next) => {
+  try {
+    const body = updateProfileSchema.parse(req.body);
+    const existing = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      include: {
+        role: true,
+        department: true,
+        studentProfile: { include: { section: { include: { semester: true } }, devices: true } },
+        facultyProfile: true,
+      },
+    });
+    if (!existing) throw new AppError(404, 'User not found', 'NOT_FOUND');
+
+    const userUpdateData: Record<string, any> = {};
+    if (body.fullName !== undefined) userUpdateData.fullName = body.fullName.trim();
+    if (body.phone !== undefined) userUpdateData.phone = body.phone ? body.phone.trim() : null;
+    if (body.avatarUrl !== undefined) {
+      if (
+        body.avatarUrl !== null &&
+        body.avatarUrl !== '' &&
+        !body.avatarUrl.startsWith('data:image/') &&
+        !body.avatarUrl.startsWith('https://') &&
+        !body.avatarUrl.startsWith('http://')
+      ) {
+        throw new AppError(400, 'Invalid profile photo format.', 'INVALID_AVATAR');
+      }
+      userUpdateData.avatarUrl = body.avatarUrl || null;
+    }
+
+    if (body.newPassword) {
+      if (!body.currentPassword) {
+        throw new AppError(400, 'Current password is required to set a new password.', 'CURRENT_PASSWORD_REQUIRED');
+      }
+      const valid = await bcrypt.compare(body.currentPassword, existing.passwordHash);
+      if (!valid) {
+        throw new AppError(400, 'Current password is incorrect.', 'INVALID_PASSWORD');
+      }
+      userUpdateData.passwordHash = await bcrypt.hash(body.newPassword, 10);
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (Object.keys(userUpdateData).length > 0) {
+        await tx.user.update({
+          where: { id: existing.id },
+          data: userUpdateData,
+        });
+      }
+      if (existing.studentProfile && body.accommodation) {
+        await tx.student.update({
+          where: { id: existing.studentProfile.id },
+          data: { accommodation: body.accommodation },
+        });
+      }
+      if (existing.facultyProfile && body.designation) {
+        await tx.faculty.update({
+          where: { id: existing.facultyProfile.id },
+          data: { designation: body.designation.trim() },
+        });
+      }
+    });
+
+    const updated = await prisma.user.findUnique({
+      where: { id: existing.id },
+      include: {
+        role: true,
+        department: true,
+        studentProfile: {
+          include: {
+            section: { include: { semester: true } },
+            devices: true,
+          },
+        },
+        facultyProfile: true,
+      },
+    });
+
+    await logAudit({
+      userId: existing.id,
+      action: 'PROFILE_UPDATED',
+      entityType: 'User',
+      entityId: existing.id,
+      ipAddress: req.ip,
+      terminalLevel: 'OK',
+      terminalMessage: `Account profile updated for ${updated!.email}`,
+    });
+
+    invalidateMetadataCache();
+
+    res.json({
+      success: true,
+      data: {
+        id: updated!.id,
+        email: updated!.email,
+        fullName: updated!.fullName,
+        phone: updated!.phone,
+        avatarUrl: updated!.avatarUrl,
+        role: updated!.role.name,
+        department: updated!.department,
+        student: updated!.studentProfile,
+        faculty: updated!.facultyProfile,
+      },
+    });
   } catch (err) {
     next(err);
   }

@@ -8,12 +8,13 @@ import {
   Shield,
   Sun,
   Wifi,
-  WifiOff,
   X,
   CheckCheck,
+  User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
+import { ProfileModal } from '../profile/ProfileModal';
 
 export interface NavTab {
   id: string;
@@ -44,6 +45,14 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
   const { theme, toggleTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const initials = (user?.fullName || 'U')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
 
   return (
     <div className="min-h-screen relative overflow-x-hidden">
@@ -170,15 +179,33 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
               </AnimatePresence>
             </div>
 
-            <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-200/70 dark:border-white/10">
-              <div className="text-right">
-                <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                  {user?.fullName}
-                </p>
-                <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                  {user?.student?.usn || user?.faculty?.employeeCode || user?.email}
-                </p>
-              </div>
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-200/70 dark:border-white/10">
+              <button
+                type="button"
+                onClick={() => setProfileOpen(true)}
+                title="Open Profile & Account Settings"
+                className="flex items-center gap-2.5 p-1 pr-2.5 rounded-xl hover:bg-slate-900/5 dark:hover:bg-white/10 transition-colors text-left"
+              >
+                {user?.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.fullName}
+                    className="h-8 w-8 rounded-xl object-cover border border-blue-500/40"
+                  />
+                ) : (
+                  <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-blue-600 to-violet-600 flex items-center justify-center text-white text-xs font-bold">
+                    {initials || <UserIcon className="h-4 w-4" />}
+                  </div>
+                )}
+                <div className="hidden sm:block text-right">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                    {user?.fullName}
+                  </p>
+                  <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    {user?.student?.usn || user?.faculty?.employeeCode || user?.email}
+                  </p>
+                </div>
+              </button>
               <button
                 type="button"
                 onClick={logout}
@@ -279,13 +306,25 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
                     })}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="w-full py-2.5 rounded-xl bg-rose-500/15 text-rose-500 font-semibold text-sm flex items-center justify-center gap-2"
-                >
-                  <LogOut className="h-4 w-4" /> Sign Out
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setProfileOpen(true);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-300 font-semibold text-sm flex items-center justify-center gap-2"
+                  >
+                    <UserIcon className="h-4 w-4" /> My Profile & Photo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={logout}
+                    className="w-full py-2.5 rounded-xl bg-rose-500/15 text-rose-500 font-semibold text-sm flex items-center justify-center gap-2"
+                  >
+                    <LogOut className="h-4 w-4" /> Sign Out
+                  </button>
+                </div>
               </motion.div>
             </motion.div>
           )}
@@ -330,6 +369,7 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
           ))}
         </AnimatePresence>
       </div>
+      <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
     </div>
   );
 }

@@ -5,11 +5,13 @@ export interface AuthUser {
   email: string;
   fullName: string;
   phone?: string | null;
+  avatarUrl?: string | null;
   role: RoleName;
   department?: { id: string; code: string; name: string } | null;
   student?: {
     id: string;
     usn: string;
+    accommodation?: string | null;
     barcodeToken?: string | null;
     section?: { id: string; name: string; semester?: { id: string; label: string } };
     devices?: Array<{ id: string; deviceFingerprint: string; deviceLabel: string; status: string }>;

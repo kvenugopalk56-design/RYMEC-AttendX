@@ -25,6 +25,28 @@
     @apply rounded-xl bg-slate-100/90 dark:bg-slate-950/75 border border-slate-200/80 dark:border-slate-800 shadow-neu-light dark:shadow-neu px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all;
   }
 
+  select,
+  select.neu-input {
+    color-scheme: light;
+  }
+
+  .dark select,
+  .dark select.neu-input {
+    color-scheme: dark;
+  }
+
+  select option,
+  select optgroup {
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  .dark select option,
+  .dark select optgroup {
+    background-color: #0b1224;
+    color: #f1f5f9;
+  }
+
   .neu-btn {
     @apply rounded-xl font-semibold transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
   }
