@@ -13,6 +13,7 @@ import {
   FileText,
   Database,
   RefreshCw,
+  MapPin,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -31,6 +32,7 @@ import { AppShell, NavTab } from '../components/layout/AppShell';
 import { ClayMetricCard } from '../components/ui/ClayMetricCard';
 import { AIInsightsPanel } from '../components/monitoring/AIInsightsPanel';
 import { IntegrityDisciplinaryMonitor } from '../components/monitoring/IntegrityDisciplinaryMonitor';
+import { GpsAndBarcodeAdminPanel } from '../components/admin/GpsAndBarcodeAdminPanel';
 
 interface AdminOverview {
   kpis: {
@@ -98,6 +100,10 @@ interface AdminMetadata {
     maxDevicesPerStudent: number;
     requireDeviceApproval: boolean;
     escalateAfterConfirmedCount: number;
+    gpsEnabled?: boolean;
+    barcodeEnabled?: boolean;
+    defaultGpsRadiusMeters?: number;
+    maxGpsAccuracyMeters?: number;
     department?: { code: string } | null;
   }>;
 }
@@ -137,6 +143,10 @@ export function AdminDashboard() {
     maxDevicesPerStudent: 1,
     requireDeviceApproval: true,
     escalateAfterConfirmedCount: 2,
+    gpsEnabled: true,
+    barcodeEnabled: true,
+    defaultGpsRadiusMeters: 30,
+    maxGpsAccuracyMeters: 30,
   });
 
   const loadAll = useCallback(async () => {
@@ -176,6 +186,10 @@ export function AdminDashboard() {
           maxDevicesPerStudent: pol.maxDevicesPerStudent ?? p.maxDevicesPerStudent,
           requireDeviceApproval: pol.requireDeviceApproval ?? p.requireDeviceApproval,
           escalateAfterConfirmedCount: pol.escalateAfterConfirmedCount ?? p.escalateAfterConfirmedCount,
+          gpsEnabled: pol.gpsEnabled ?? p.gpsEnabled,
+          barcodeEnabled: pol.barcodeEnabled ?? p.barcodeEnabled,
+          defaultGpsRadiusMeters: pol.defaultGpsRadiusMeters ?? p.defaultGpsRadiusMeters,
+          maxGpsAccuracyMeters: pol.maxGpsAccuracyMeters ?? p.maxGpsAccuracyMeters,
         }));
       }
     } catch {
@@ -288,6 +302,7 @@ export function AdminDashboard() {
           { id: 'database', label: 'Neon DB Tables', icon: Database },
         ]
       : []),
+    { id: 'gps-barcode', label: 'GPS & Barcodes', icon: MapPin },
     { id: 'policies', label: 'Policies & Audit', icon: Settings },
   ];
 
@@ -630,6 +645,56 @@ export function AdminDashboard() {
                       />
                     </div>
                   </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-500">Default GPS Radius (m)</label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={500}
+                        value={policyForm.defaultGpsRadiusMeters}
+                        onChange={(e) =>
+                          setPolicyForm({ ...policyForm, defaultGpsRadiusMeters: Number(e.target.value) })
+                        }
+                        className="neu-input w-full mt-1 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-500">Max GPS Accuracy (m)</label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={200}
+                        value={policyForm.maxGpsAccuracyMeters}
+                        onChange={(e) =>
+                          setPolicyForm({ ...policyForm, maxGpsAccuracyMeters: Number(e.target.value) })
+                        }
+                        className="neu-input w-full mt-1 font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-4 text-xs">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={policyForm.gpsEnabled}
+                        onChange={(e) =>
+                          setPolicyForm({ ...policyForm, gpsEnabled: e.target.checked })
+                        }
+                      />
+                      Enable GPS Geofence Attendance
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={policyForm.barcodeEnabled}
+                        onChange={(e) =>
+                          setPolicyForm({ ...policyForm, barcodeEnabled: e.target.checked })
+                        }
+                      />
+                      Enable College ID Barcode Attendance
+                    </label>
+                  </div>
                   <label className="flex items-center gap-2 text-xs">
                     <input
                       type="checkbox"
@@ -670,6 +735,13 @@ export function AdminDashboard() {
                   </div>
                 </div>
               </div>
+            )}
+
+            {activeTab === 'gps-barcode' && (
+              <GpsAndBarcodeAdminPanel
+                isSuperAdmin={user?.role === 'ADMIN'}
+                onChanged={loadAll}
+              />
             )}
 
             {activeTab === 'database' && user?.role === 'ADMIN' && (

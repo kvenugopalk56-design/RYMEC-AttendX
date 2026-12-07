@@ -37,6 +37,7 @@ enum AttendanceStatus {
 
 enum VerificationMethod {
   DYNAMIC_CODE
+  GPS
   BARCODE_SCAN
   CLASSROOM_QR
   CAMPUS_WIFI
@@ -303,31 +304,54 @@ model Timetable {
   @@map("timetables")
 }
 
+model Classroom {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  building     String
+  latitude     Float
+  longitude    Float
+  radiusMeters Int      @default(30) @map("radius_meters")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  sessions ClassSession[]
+
+  @@map("classrooms")
+}
+
 model ClassSession {
-  id                 String        @id @default(cuid())
-  timetableId        String?       @map("timetable_id")
-  subjectId          String        @map("subject_id")
-  facultyId          String        @map("faculty_id")
-  sectionId          String        @map("section_id")
-  sessionDate        DateTime      @map("session_date")
-  scheduledStart     DateTime      @map("scheduled_start")
-  scheduledEnd       DateTime      @map("scheduled_end")
-  verificationOpensAt DateTime?    @map("verification_opens_at")
-  startedAt          DateTime?     @map("started_at")
-  finalizedAt        DateTime?     @map("finalized_at")
-  room               String
-  topic              String?
-  status             SessionStatus @default(SCHEDULED)
-  barcodeRequired    Boolean       @default(false) @map("barcode_required")
-  wifiSsidExpected   String?       @map("wifi_ssid_expected")
-  bleBeaconId        String?       @map("ble_beacon_id")
-  createdAt          DateTime      @default(now()) @map("created_at")
-  updatedAt          DateTime      @updatedAt @map("updated_at")
+  id                     String             @id @default(cuid())
+  timetableId            String?            @map("timetable_id")
+  subjectId              String             @map("subject_id")
+  facultyId              String             @map("faculty_id")
+  sectionId              String             @map("section_id")
+  classroomId            String?            @map("classroom_id")
+  sessionDate            DateTime           @map("session_date")
+  scheduledStart         DateTime           @map("scheduled_start")
+  scheduledEnd           DateTime           @map("scheduled_end")
+  verificationOpensAt    DateTime?          @map("verification_opens_at")
+  startedAt              DateTime?          @map("started_at")
+  finalizedAt            DateTime?          @map("finalized_at")
+  room                   String
+  topic                  String?
+  status                 SessionStatus      @default(SCHEDULED)
+  attendanceMethod       VerificationMethod @default(DYNAMIC_CODE) @map("attendance_method")
+  barcodeRequired        Boolean            @default(false) @map("barcode_required")
+  wifiSsidExpected       String?            @map("wifi_ssid_expected")
+  bleBeaconId            String?            @map("ble_beacon_id")
+  gpsLatitude            Float?             @map("gps_latitude")
+  gpsLongitude           Float?             @map("gps_longitude")
+  gpsRadiusMeters        Int?               @map("gps_radius_meters")
+  maxGpsAccuracyMeters   Int?               @map("max_gps_accuracy_meters")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
 
   timetable Timetable? @relation(fields: [timetableId], references: [id])
   subject   Subject    @relation(fields: [subjectId], references: [id])
   faculty   Faculty    @relation(fields: [facultyId], references: [id])
   section   Section    @relation(fields: [sectionId], references: [id])
+  classroom Classroom? @relation(fields: [classroomId], references: [id])
 
   codes            AttendanceCode[]
   entryLogs        AttendanceEntryLog[]
@@ -438,14 +462,16 @@ model AttendanceRequest {
 }
 
 model AttendanceRecord {
-  id                  String           @id @default(cuid())
-  sessionId           String           @map("session_id")
-  studentId           String           @map("student_id")
-  status              AttendanceStatus
-  markedAt            DateTime         @default(now()) @map("marked_at")
-  finalizedByFacultyId String?         @map("finalized_by_faculty_id")
-  remarks             String?
-  updatedAt           DateTime         @updatedAt @map("updated_at")
+  id                   String             @id @default(cuid())
+  sessionId            String             @map("session_id")
+  studentId            String             @map("student_id")
+  status               AttendanceStatus
+  method               VerificationMethod @default(DYNAMIC_CODE)
+  verificationMeta     Json?              @map("verification_meta")
+  markedAt             DateTime           @default(now()) @map("marked_at")
+  finalizedByFacultyId String?            @map("finalized_by_faculty_id")
+  remarks              String?
+  updatedAt            DateTime           @updatedAt @map("updated_at")
 
   session            ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   student            Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
@@ -601,6 +627,10 @@ model AttendancePolicy {
   escalateAfterConfirmedCount Int      @default(2) @map("escalate_after_confirmed_count")
   autoEmailParentOnWarning    Boolean  @default(false) @map("auto_email_parent_on_warning")
   allowedWifiSubnets          Json?    @map("allowed_wifi_subnets")
+  gpsEnabled                  Boolean  @default(true) @map("gps_enabled")
+  barcodeEnabled              Boolean  @default(true) @map("barcode_enabled")
+  defaultGpsRadiusMeters      Int      @default(30) @map("default_gps_radius_meters")
+  maxGpsAccuracyMeters        Int      @default(30) @map("max_gps_accuracy_meters")
   updatedAt                   DateTime @updatedAt @map("updated_at")
   createdAt                   DateTime @default(now()) @map("created_at")
 

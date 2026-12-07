@@ -30,6 +30,14 @@ const STYLES: Record<string, string> = {
   NOT_SUBMITTED: 'bg-slate-500/10 text-slate-500 dark:text-slate-400 border-slate-400/25',
   EXCUSED: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
   DISMISSED: 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30',
+  GPS: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  BARCODE_SCAN: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
+  DYNAMIC_CODE: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30',
+  ACTIVE: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  VERIFICATION_OPEN: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
+  FINALIZED: 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30',
+  REGISTERED: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  UNREGISTERED: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
 };
 
 export function StatusChip({ status }: { status: StatusType }) {

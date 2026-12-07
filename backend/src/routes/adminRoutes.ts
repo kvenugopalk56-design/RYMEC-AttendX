@@ -310,7 +310,7 @@ router.get(
   async (_req, res, next) => {
     try {
 
-      const [departments, semesters, sections, subjects, faculty, students, timetables, policies, pendingDevices] =
+      const [departments, semesters, sections, subjects, faculty, students, timetables, policies, pendingDevices, classrooms] =
         await Promise.all([
           prisma.department.findMany({ orderBy: { code: 'asc' } }),
           prisma.semester.findMany({ orderBy: { number: 'asc' } }),
@@ -351,6 +351,7 @@ router.get(
             where: { status: DeviceStatus.PENDING_REPLACEMENT },
             include: { student: { include: { user: { select: { fullName: true } } } } },
           }),
+          prisma.classroom.findMany({ orderBy: { name: 'asc' } }),
         ]);
 
       cachedMetadata = {
@@ -363,6 +364,7 @@ router.get(
         timetables,
         policies,
         pendingDevices,
+        classrooms,
       };
       cachedMetadataTime = Date.now();
 
@@ -717,6 +719,10 @@ const policySchema = z.object({
   requireDeviceApproval: z.boolean(),
   escalateAfterConfirmedCount: z.coerce.number().int().min(1).max(5),
   autoEmailParentOnWarning: z.boolean().default(false),
+  gpsEnabled: z.boolean().default(true),
+  barcodeEnabled: z.boolean().default(true),
+  defaultGpsRadiusMeters: z.coerce.number().int().min(10).max(500).default(30),
+  maxGpsAccuracyMeters: z.coerce.number().int().min(5).max(200).default(30),
 });
 
 router.put(
@@ -731,30 +737,29 @@ router.put(
           ? req.user!.departmentId
           : body.departmentId ?? null;
 
+      const policyValues = {
+        minAttendancePct: body.minAttendancePct,
+        codeValiditySeconds: body.codeValiditySeconds,
+        finalWindowMinutes: body.finalWindowMinutes,
+        enforceFinalWindow: body.enforceFinalWindow,
+        maxDevicesPerStudent: body.maxDevicesPerStudent,
+        requireDeviceApproval: body.requireDeviceApproval,
+        escalateAfterConfirmedCount: body.escalateAfterConfirmedCount,
+        autoEmailParentOnWarning: body.autoEmailParentOnWarning,
+        gpsEnabled: body.gpsEnabled,
+        barcodeEnabled: body.barcodeEnabled,
+        defaultGpsRadiusMeters: body.defaultGpsRadiusMeters,
+        maxGpsAccuracyMeters: body.maxGpsAccuracyMeters,
+      };
+
       let policy;
       if (deptId) {
         policy = await prisma.attendancePolicy.upsert({
           where: { departmentId: deptId },
-          update: {
-            minAttendancePct: body.minAttendancePct,
-            codeValiditySeconds: body.codeValiditySeconds,
-            finalWindowMinutes: body.finalWindowMinutes,
-            enforceFinalWindow: body.enforceFinalWindow,
-            maxDevicesPerStudent: body.maxDevicesPerStudent,
-            requireDeviceApproval: body.requireDeviceApproval,
-            escalateAfterConfirmedCount: body.escalateAfterConfirmedCount,
-            autoEmailParentOnWarning: body.autoEmailParentOnWarning,
-          },
+          update: policyValues,
           create: {
             departmentId: deptId,
-            minAttendancePct: body.minAttendancePct,
-            codeValiditySeconds: body.codeValiditySeconds,
-            finalWindowMinutes: body.finalWindowMinutes,
-            enforceFinalWindow: body.enforceFinalWindow,
-            maxDevicesPerStudent: body.maxDevicesPerStudent,
-            requireDeviceApproval: body.requireDeviceApproval,
-            escalateAfterConfirmedCount: body.escalateAfterConfirmedCount,
-            autoEmailParentOnWarning: body.autoEmailParentOnWarning,
+            ...policyValues,
           },
         });
       } else {
@@ -762,12 +767,14 @@ router.put(
         if (existingGlobal) {
           policy = await prisma.attendancePolicy.update({
             where: { id: existingGlobal.id },
-            data: body,
+            data: policyValues,
           });
         } else {
-          policy = await prisma.attendancePolicy.create({ data: { ...body, departmentId: null } });
+          policy = await prisma.attendancePolicy.create({ data: { ...policyValues, departmentId: null } });
         }
       }
+
+      invalidateMetadataCache();
 
       await logAudit({
         userId: req.user!.userId,
@@ -776,10 +783,208 @@ router.put(
         entityId: policy.id,
         ipAddress: req.ip,
         terminalLevel: 'INFO',
-        terminalMessage: `Attendance policy updated (min ${body.minAttendancePct}%, TTL ${body.codeValiditySeconds}s)`,
+        terminalMessage: `Attendance policy updated (min ${body.minAttendancePct}%, GPS=${body.gpsEnabled}, Barcode=${body.barcodeEnabled})`,
       });
 
       res.json({ success: true, data: policy });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// --- Classroom GPS Configuration ---
+
+const classroomSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  building: z.string().trim().min(1).max(100),
+  latitude: z.coerce.number().min(-90).max(90),
+  longitude: z.coerce.number().min(-180).max(180),
+  radiusMeters: z.coerce.number().int().min(10).max(500).default(30),
+  isActive: z.boolean().default(true),
+});
+
+router.get(
+  '/classrooms',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN, RoleName.FACULTY),
+  async (_req, res, next) => {
+    try {
+      const classrooms = await prisma.classroom.findMany({ orderBy: { name: 'asc' } });
+      res.json({ success: true, data: classrooms });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post('/classrooms', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const body = classroomSchema.parse(req.body);
+    const existing = await prisma.classroom.findUnique({ where: { name: body.name } });
+    if (existing) {
+      throw new AppError(409, `Classroom "${body.name}" already exists.`, 'DUPLICATE_CLASSROOM');
+    }
+    const classroom = await prisma.classroom.create({ data: body });
+    invalidateMetadataCache();
+
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'CLASSROOM_CREATED',
+      entityType: 'Classroom',
+      entityId: classroom.id,
+      ipAddress: req.ip,
+      terminalMessage: `Classroom ${classroom.name} (${classroom.building}) GPS geofence configured (${classroom.radiusMeters}m)`,
+    });
+
+    res.status(201).json({ success: true, data: classroom });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/classrooms/:id', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const body = classroomSchema.partial().parse(req.body);
+    const existing = await prisma.classroom.findUnique({ where: { id } });
+    if (!existing) throw new AppError(404, 'Classroom not found', 'NOT_FOUND');
+
+    const updated = await prisma.classroom.update({ where: { id }, data: body });
+    invalidateMetadataCache();
+
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'CLASSROOM_UPDATED',
+      entityType: 'Classroom',
+      entityId: updated.id,
+      ipAddress: req.ip,
+      terminalMessage: `Classroom ${updated.name} GPS config updated (active=${updated.isActive}, radius=${updated.radiusMeters}m)`,
+    });
+
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/classrooms/:id', requireAuth, requireRole(RoleName.ADMIN), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const existing = await prisma.classroom.findUnique({ where: { id } });
+    if (!existing) throw new AppError(404, 'Classroom not found', 'NOT_FOUND');
+
+    await prisma.classroom.delete({ where: { id } });
+    invalidateMetadataCache();
+
+    await logAudit({
+      userId: req.user!.userId,
+      action: 'CLASSROOM_DELETED',
+      entityType: 'Classroom',
+      entityId: id,
+      ipAddress: req.ip,
+      terminalMessage: `Classroom ${existing.name} deleted`,
+    });
+
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- College ID Barcode Management ---
+
+router.get(
+  '/barcodes',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (req, res, next) => {
+    try {
+      const { role, departmentId } = req.user!;
+      const where = role === RoleName.DEPT_ADMIN && departmentId ? { departmentId } : {};
+
+      const students = await prisma.student.findMany({
+        where,
+        include: {
+          user: { select: { fullName: true, email: true, isActive: true } },
+          department: { select: { code: true, name: true } },
+          section: { select: { name: true } },
+        },
+        orderBy: { usn: 'asc' },
+      });
+
+      res.json({
+        success: true,
+        data: students.map((s) => ({
+          studentId: s.id,
+          usn: s.usn,
+          fullName: s.user.fullName,
+          email: s.user.email,
+          isActive: s.user.isActive,
+          departmentCode: s.department.code,
+          sectionName: s.section.name,
+          barcodeToken: s.barcodeToken,
+          registered: Boolean(s.barcodeToken && s.barcodeToken.trim().length > 0),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const updateBarcodeSchema = z.object({
+  barcodeToken: z.string().trim().min(2, 'Barcode must be at least 2 characters').max(128).nullable(),
+});
+
+router.patch(
+  '/students/:id/barcode',
+  requireAuth,
+  requireRole(RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (req, res, next) => {
+    try {
+      const studentId = String(req.params.id);
+      const body = updateBarcodeSchema.parse(req.body);
+
+      const student = await prisma.student.findUnique({
+        where: { id: studentId },
+        include: { user: { select: { fullName: true } } },
+      });
+      if (!student) throw new AppError(404, 'Student not found', 'NOT_FOUND');
+
+      if (body.barcodeToken) {
+        const duplicate = await prisma.student.findFirst({
+          where: {
+            barcodeToken: body.barcodeToken,
+            id: { not: studentId },
+          },
+          select: { id: true, usn: true },
+        });
+        if (duplicate) {
+          throw new AppError(
+            409,
+            `Barcode "${body.barcodeToken}" is already assigned to USN ${duplicate.usn}.`,
+            'DUPLICATE_BARCODE'
+          );
+        }
+      }
+
+      const updated = await prisma.student.update({
+        where: { id: studentId },
+        data: { barcodeToken: body.barcodeToken },
+      });
+      invalidateMetadataCache();
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'STUDENT_BARCODE_UPDATED',
+        entityType: 'Student',
+        entityId: studentId,
+        ipAddress: req.ip,
+        terminalMessage: `Barcode updated for ${student.usn} (${updated.barcodeToken ?? 'CLEARED'})`,
+      });
+
+      res.json({ success: true, data: updated });
     } catch (err) {
       next(err);
     }

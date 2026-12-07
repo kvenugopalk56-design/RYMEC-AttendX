@@ -73,6 +73,7 @@ router.get('/dashboard', requireAuth, requireRole(RoleName.STUDENT), async (req,
           include: {
             subject: { select: { id: true, code: true, name: true } },
             section: { select: { name: true } },
+            classroom: { select: { id: true, name: true, building: true, radiusMeters: true } },
             faculty: { include: { user: { select: { fullName: true } } } },
             codes: {
               where: { isActive: true, expiresAt: { gt: new Date() } },
@@ -110,6 +111,7 @@ router.get('/dashboard', requireAuth, requireRole(RoleName.STUDENT), async (req,
       ]);
 
     const reqBySession = new Map(requests.map((r) => [r.sessionId, r]));
+    const recBySession = new Map(records.map((r) => [r.sessionId, r]));
 
     // Subject-wise breakdown
     const subjectStats = enrollments.map((en) => {
@@ -149,22 +151,39 @@ router.get('/dashboard', requireAuth, requireRole(RoleName.STUDENT), async (req,
       subjectCode: r.session.subject.code,
       subjectName: r.session.subject.name,
       status: r.status,
+      method: r.method,
     }));
 
-    const activeAndUpcomingSessions = sessions.map((s) => ({
-      id: s.id,
-      subject: s.subject,
-      section: s.section,
-      facultyName: s.faculty.user.fullName,
-      room: s.room,
-      topic: s.topic,
-      status: s.status,
-      scheduledStart: s.scheduledStart,
-      scheduledEnd: s.scheduledEnd,
-      codeWindowOpen: s.status === 'VERIFICATION_OPEN' && s.codes.length > 0,
-      activeCodeExpiresAt: s.codes[0]?.expiresAt ?? null,
-      myRequest: reqBySession.get(s.id) ?? null,
-    }));
+    const activeAndUpcomingSessions = sessions.map((s) => {
+      const rec = recBySession.get(s.id);
+      return {
+        id: s.id,
+        subject: s.subject,
+        section: s.section,
+        classroom: s.classroom,
+        facultyName: s.faculty.user.fullName,
+        room: s.room,
+        topic: s.topic,
+        status: s.status,
+        attendanceMethod: s.attendanceMethod,
+        gpsRadiusMeters: s.gpsRadiusMeters,
+        maxGpsAccuracyMeters: s.maxGpsAccuracyMeters,
+        scheduledStart: s.scheduledStart,
+        scheduledEnd: s.scheduledEnd,
+        codeWindowOpen: s.status === 'VERIFICATION_OPEN' && s.codes.length > 0,
+        activeCodeExpiresAt: s.codes[0]?.expiresAt ?? null,
+        myRequest: reqBySession.get(s.id) ?? null,
+        myRecord: rec
+          ? {
+              id: rec.id,
+              status: rec.status,
+              method: rec.method,
+              markedAt: rec.markedAt,
+              remarks: rec.remarks,
+            }
+          : null,
+      };
+    });
 
     const pendingApprovals = requests.filter((r) => r.status === 'PENDING');
 

@@ -11,6 +11,9 @@ import {
   Users,
   CheckCircle2,
   AlertTriangle,
+  MapPin,
+  ScanBarcode,
+  KeyRound,
 } from 'lucide-react';
 import { apiRequest, ApiError, downloadCsv } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -18,8 +21,10 @@ import { AppShell, NavTab } from '../components/layout/AppShell';
 import { ClayMetricCard } from '../components/ui/ClayMetricCard';
 import { StatusChip } from '../components/ui/StatusChip';
 import { LiveApprovalCenter } from '../components/faculty/LiveApprovalCenter';
+import { GpsSessionPanel } from '../components/faculty/GpsSessionPanel';
+import { BarcodeScannerPanel } from '../components/faculty/BarcodeScannerPanel';
 import { IntegrityDisciplinaryMonitor } from '../components/monitoring/IntegrityDisciplinaryMonitor';
-import { ClassSessionItem } from '../types';
+import { AttendanceMethodType, ClassSessionItem, ClassroomItem } from '../types';
 
 const VTU_BRANCH_OPTIONS = [
   { code: 'CSE', name: 'Computer Science & Engineering' },
@@ -67,6 +72,7 @@ interface MetadataLite {
     section: { id: string; name: string; semesterId: string; semester?: { number: number } };
     user: { id: string; fullName: string; email: string; isActive: boolean };
   }>;
+  classrooms?: ClassroomItem[];
 }
 
 export function FacultyDashboard() {
@@ -84,6 +90,8 @@ export function FacultyDashboard() {
   const [newSecLetter, setNewSecLetter] = useState('A');
   const [newSubjId, setNewSubjId] = useState('');
   const [newRoom, setNewRoom] = useState('AB-304');
+  const [newClassroomId, setNewClassroomId] = useState('');
+  const [newMethod, setNewMethod] = useState<AttendanceMethodType>('DYNAMIC_CODE');
   const [newTopic, setNewTopic] = useState('');
   const [creatingSession, setCreatingSession] = useState(false);
   const hasInitializedBranch = useRef(false);
@@ -113,6 +121,11 @@ export function FacultyDashboard() {
         hasInitializedBranch.current = true;
         const defaultBranch = user?.department?.code || meta.departments[0]?.code || 'CSE';
         setNewBranch(defaultBranch);
+        const firstActiveRoom = meta.classrooms?.find((c) => c.isActive);
+        if (firstActiveRoom) {
+          setNewClassroomId(firstActiveRoom.id);
+          setNewRoom(firstActiveRoom.name);
+        }
       }
 
       const preferred =
@@ -252,6 +265,7 @@ export function FacultyDashboard() {
     if (creatingSession) return;
     setCreatingSession(true);
     try {
+      const selectedClassroom = metadata?.classrooms?.find((c) => c.id === newClassroomId);
       const created = await apiRequest<ClassSessionItem>('/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -259,8 +273,10 @@ export function FacultyDashboard() {
           branch: newBranch,
           semester: newSemester,
           section: newSecLetter,
-          room: newRoom,
+          classroomId: newMethod === 'GPS' ? newClassroomId || undefined : undefined,
+          room: newMethod === 'GPS' && selectedClassroom ? selectedClassroom.name : newRoom,
           topic: newTopic || undefined,
+          attendanceMethod: newMethod,
           openInFinalWindowNow: true,
         }),
       });
@@ -272,7 +288,12 @@ export function FacultyDashboard() {
       await loadData();
       pushToast({
         title: `Live Session Started (${selectedSectionCode})`,
-        message: `Classroom ${newRoom} ready. Click Generate Code to open attendance.`,
+        message:
+          newMethod === 'GPS'
+            ? `GPS geofence active for ${selectedClassroom?.name ?? newRoom}. Students can mark attendance now.`
+            : newMethod === 'BARCODE_SCAN'
+              ? `Barcode scanner ready for ${newRoom}. Scan student College IDs.`
+              : `Classroom ${newRoom} ready. Click Generate Code to open attendance.`,
         variant: 'success',
       });
     } catch (err) {
@@ -574,7 +595,16 @@ export function FacultyDashboard() {
                 </div>
 
                 {selectedSessionId ? (
-                  <LiveApprovalCenter sessionId={selectedSessionId} onSessionUpdated={loadData} />
+                  (() => {
+                    const activeSess = sessions.find((s) => s.id === selectedSessionId);
+                    if (activeSess?.attendanceMethod === 'GPS') {
+                      return <GpsSessionPanel sessionId={selectedSessionId} onSessionUpdated={loadData} />;
+                    }
+                    if (activeSess?.attendanceMethod === 'BARCODE_SCAN') {
+                      return <BarcodeScannerPanel sessionId={selectedSessionId} onSessionUpdated={loadData} />;
+                    }
+                    return <LiveApprovalCenter sessionId={selectedSessionId} onSessionUpdated={loadData} />;
+                  })()
                 ) : (
                   <div className="liquid-glass rounded-2xl p-8 text-center text-sm text-slate-500">
                     Start or select a class session to open the Live Approval Center.
@@ -596,6 +626,7 @@ export function FacultyDashboard() {
                         <th className="py-3 px-2">Subject</th>
                         <th className="py-3 px-2">Section</th>
                         <th className="py-3 px-2">Topic</th>
+                        <th className="py-3 px-2">Method</th>
                         <th className="py-3 px-2">Status</th>
                         <th className="py-3 px-2">Records</th>
                         <th className="py-3 px-2 text-right">Report</th>
@@ -612,6 +643,9 @@ export function FacultyDashboard() {
                           </td>
                           <td className="py-3 px-2 font-mono text-xs">{s.section.name}</td>
                           <td className="py-3 px-2 text-xs">{s.topic || 'Lecture'}</td>
+                          <td className="py-3 px-2">
+                            <StatusChip status={s.attendanceMethod || 'DYNAMIC_CODE'} />
+                          </td>
                           <td className="py-3 px-2">
                             <StatusChip status={s.status} />
                           </td>
@@ -809,17 +843,87 @@ export function FacultyDashboard() {
               )}
             </div>
 
+            <div>
+              <label className="text-xs font-semibold text-slate-500 block mb-1.5">
+                Attendance Method
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewMethod('DYNAMIC_CODE')}
+                  className={`rounded-xl p-2.5 text-left border text-xs transition-all ${
+                    newMethod === 'DYNAMIC_CODE'
+                      ? 'bg-blue-600/15 border-blue-500 text-blue-600 dark:text-blue-300 font-bold'
+                      : 'bg-slate-900/5 dark:bg-white/5 border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <KeyRound className="h-4 w-4 mb-1 text-blue-500" />
+                  <div className="font-bold">Dynamic Code</div>
+                  <div className="text-[10px] opacity-75">90s 6-char code</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewMethod('GPS')}
+                  className={`rounded-xl p-2.5 text-left border text-xs transition-all ${
+                    newMethod === 'GPS'
+                      ? 'bg-emerald-600/15 border-emerald-500 text-emerald-600 dark:text-emerald-300 font-bold'
+                      : 'bg-slate-900/5 dark:bg-white/5 border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <MapPin className="h-4 w-4 mb-1 text-emerald-500" />
+                  <div className="font-bold">GPS Geofence</div>
+                  <div className="text-[10px] opacity-75">Auto-verify location</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewMethod('BARCODE_SCAN')}
+                  className={`rounded-xl p-2.5 text-left border text-xs transition-all ${
+                    newMethod === 'BARCODE_SCAN'
+                      ? 'bg-violet-600/15 border-violet-500 text-violet-600 dark:text-violet-300 font-bold'
+                      : 'bg-slate-900/5 dark:bg-white/5 border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <ScanBarcode className="h-4 w-4 mb-1 text-violet-500" />
+                  <div className="font-bold">ID Barcode</div>
+                  <div className="text-[10px] opacity-75">USB / Camera scan</div>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-slate-500">Classroom Number</label>
-                <input
-                  type="text"
-                  required
-                  value={newRoom}
-                  onChange={(e) => setNewRoom(e.target.value)}
-                  placeholder="e.g. AB-304"
-                  className="neu-input w-full mt-1 text-xs font-mono"
-                />
+                <label className="text-xs font-semibold text-slate-500">
+                  {newMethod === 'GPS' ? 'GPS Classroom' : 'Classroom Number'}
+                </label>
+                {newMethod === 'GPS' ? (
+                  <select
+                    value={newClassroomId}
+                    onChange={(e) => {
+                      setNewClassroomId(e.target.value);
+                      const found = metadata.classrooms?.find((c) => c.id === e.target.value);
+                      if (found) setNewRoom(found.name);
+                    }}
+                    required
+                    className="neu-input w-full mt-1 text-xs"
+                  >
+                    {(metadata.classrooms ?? [])
+                      .filter((c) => c.isActive)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} — {c.building} ({c.radiusMeters}m)
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    value={newRoom}
+                    onChange={(e) => setNewRoom(e.target.value)}
+                    placeholder="e.g. AB-304"
+                    className="neu-input w-full mt-1 text-xs font-mono"
+                  />
+                )}
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-500">Lecture Topic (Optional)</label>
