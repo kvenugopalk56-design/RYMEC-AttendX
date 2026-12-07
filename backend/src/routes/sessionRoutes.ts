@@ -281,11 +281,14 @@ router.post(
               : null,
           gpsRadiusMeters:
             body.attendanceMethod === VerificationMethod.GPS
-              ? body.gpsRadiusMeters ?? resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30
+              ? body.gpsRadiusMeters ??
+                (hasTeacherGps ? 100 : resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30)
               : null,
           maxGpsAccuracyMeters:
             body.attendanceMethod === VerificationMethod.GPS
-              ? policy?.maxGpsAccuracyMeters ?? 30
+              ? hasTeacherGps
+                ? 2500
+                : policy?.maxGpsAccuracyMeters ?? 30
               : null,
         },
         include: {

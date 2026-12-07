@@ -271,11 +271,25 @@ export function FacultyDashboard() {
           throw new Error('GPS is not supported by your browser.');
         }
         const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            enableHighAccuracy: true,
-            timeout: 15000,
-            maximumAge: 0,
-          });
+          navigator.geolocation.getCurrentPosition(
+            resolve,
+            (err) => {
+              if (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE) {
+                navigator.geolocation.getCurrentPosition(resolve, reject, {
+                  enableHighAccuracy: false,
+                  timeout: 12000,
+                  maximumAge: 60000,
+                });
+              } else {
+                reject(err);
+              }
+            },
+            {
+              enableHighAccuracy: true,
+              timeout: 10000,
+              maximumAge: 0,
+            }
+          );
         }).catch((geoErr: GeolocationPositionError) => {
           if (geoErr?.code === 1) {
             throw new Error(
