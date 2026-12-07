@@ -90,8 +90,8 @@ export function FacultyDashboard() {
   const [newSecLetter, setNewSecLetter] = useState('A');
   const [newSubjId, setNewSubjId] = useState('');
   const [newRoom, setNewRoom] = useState('AB-304');
-  const [newClassroomId, setNewClassroomId] = useState('');
   const [newMethod, setNewMethod] = useState<AttendanceMethodType>('DYNAMIC_CODE');
+  const [newGpsRadius, setNewGpsRadius] = useState<number>(30);
   const [newTopic, setNewTopic] = useState('');
   const [creatingSession, setCreatingSession] = useState(false);
   const hasInitializedBranch = useRef(false);
@@ -123,7 +123,6 @@ export function FacultyDashboard() {
         setNewBranch(defaultBranch);
         const firstActiveRoom = meta.classrooms?.find((c) => c.isActive);
         if (firstActiveRoom) {
-          setNewClassroomId(firstActiveRoom.id);
           setNewRoom(firstActiveRoom.name);
         }
       }
@@ -314,6 +313,7 @@ export function FacultyDashboard() {
           room: newRoom,
           topic: newTopic || undefined,
           attendanceMethod: newMethod,
+          gpsRadiusMeters: newMethod === 'GPS' ? newGpsRadius : undefined,
           ...teacherCoords,
           openInFinalWindowNow: true,
         }),
@@ -328,7 +328,7 @@ export function FacultyDashboard() {
         title: `Live Session Started (${selectedSectionCode})`,
         message:
           newMethod === 'GPS'
-            ? `GPS geofence anchored at your current location (${newRoom}). Nearby students can mark attendance now.`
+            ? `GPS geofence anchored at your location (${newRoom}, ${newGpsRadius}m radius). Nearby students can mark attendance now.`
             : newMethod === 'BARCODE_SCAN'
               ? `Barcode scanner ready for ${newRoom}. Scan student College IDs.`
               : `Classroom ${newRoom} ready. Click Generate Code to open attendance.`,
@@ -953,9 +953,32 @@ export function FacultyDashboard() {
             </div>
 
             {newMethod === 'GPS' && (
-              <div className="rounded-xl px-3 py-2 bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-                <MapPin className="h-3.5 w-3.5 shrink-0" />
-                Your current GPS location will be captured automatically as the classroom geofence anchor when you launch this session.
+              <div className="space-y-2.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500 block mb-1.5">
+                    GPS Geofence Radius
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[10, 15, 20, 30].map((radius) => (
+                      <button
+                        key={radius}
+                        type="button"
+                        onClick={() => setNewGpsRadius(radius)}
+                        className={`rounded-xl py-2 px-2.5 text-center border text-xs font-mono transition-all ${
+                          newGpsRadius === radius
+                            ? 'bg-emerald-600/15 border-emerald-500 text-emerald-600 dark:text-emerald-300 font-bold'
+                            : 'bg-slate-900/5 dark:bg-white/5 border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {radius} meters
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-xl px-3 py-2 bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                  <MapPin className="h-3.5 w-3.5 shrink-0" />
+                  Your current GPS location will be anchored with a {newGpsRadius}m radius when you launch this session.
+                </div>
               </div>
             )}
 
