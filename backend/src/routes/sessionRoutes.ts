@@ -123,6 +123,9 @@ const createSessionSchema = z.object({
   attendanceMethod: z
     .enum([VerificationMethod.DYNAMIC_CODE, VerificationMethod.GPS, VerificationMethod.BARCODE_SCAN])
     .default(VerificationMethod.DYNAMIC_CODE),
+  gpsLatitude: z.number().min(-90).max(90).optional(),
+  gpsLongitude: z.number().min(-180).max(180).optional(),
+  gpsRadiusMeters: z.coerce.number().int().min(10).max(500).optional(),
   barcodeRequired: z.boolean().default(false),
   wifiSsidExpected: z.string().optional(),
 });
@@ -219,11 +222,14 @@ router.post(
         resolvedClassroom = await prisma.classroom.findUnique({ where: { name: body.room.trim() } });
       }
 
-      if (body.attendanceMethod === VerificationMethod.GPS) {
+      const hasTeacherGps =
+        body.gpsLatitude !== undefined && body.gpsLongitude !== undefined;
+
+      if (body.attendanceMethod === VerificationMethod.GPS && !hasTeacherGps) {
         if (!resolvedClassroom || !resolvedClassroom.isActive) {
           throw new AppError(
             400,
-            'Selected classroom does not have an active GPS geofence configured.',
+            'Teacher GPS coordinates or an active classroom geofence are required for GPS attendance.',
             'CLASSROOM_GPS_REQUIRED'
           );
         }
@@ -266,12 +272,16 @@ router.post(
             body.attendanceMethod === VerificationMethod.BARCODE_SCAN ? true : body.barcodeRequired,
           wifiSsidExpected: body.wifiSsidExpected ?? 'RYMEC-CAMPUS-5G',
           gpsLatitude:
-            body.attendanceMethod === VerificationMethod.GPS ? resolvedClassroom!.latitude : null,
+            body.attendanceMethod === VerificationMethod.GPS
+              ? body.gpsLatitude ?? resolvedClassroom!.latitude
+              : null,
           gpsLongitude:
-            body.attendanceMethod === VerificationMethod.GPS ? resolvedClassroom!.longitude : null,
+            body.attendanceMethod === VerificationMethod.GPS
+              ? body.gpsLongitude ?? resolvedClassroom!.longitude
+              : null,
           gpsRadiusMeters:
             body.attendanceMethod === VerificationMethod.GPS
-              ? resolvedClassroom!.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30
+              ? body.gpsRadiusMeters ?? resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30
               : null,
           maxGpsAccuracyMeters:
             body.attendanceMethod === VerificationMethod.GPS
@@ -915,17 +925,6 @@ router.post(
       }
       if (student.enrollments.length === 0) {
         throw new AppError(403, 'You are not enrolled in this subject.', 'NOT_ENROLLED');
-      }
-
-      if (body.timestamp !== undefined) {
-        const ageMs = now.getTime() - body.timestamp;
-        if (ageMs > 120_000 || ageMs < -30_000) {
-          throw new AppError(
-            400,
-            'Location reading is stale. Please refresh your GPS location and try again.',
-            'STALE_LOCATION'
-          );
-        }
       }
 
       const maxAccuracy = session.maxGpsAccuracyMeters ?? 30;
