@@ -265,7 +265,31 @@ export function FacultyDashboard() {
     if (creatingSession) return;
     setCreatingSession(true);
     try {
-      const selectedClassroom = metadata?.classrooms?.find((c) => c.id === newClassroomId);
+      let teacherCoords: { gpsLatitude?: number; gpsLongitude?: number } = {};
+      if (newMethod === 'GPS') {
+        if (!('geolocation' in navigator)) {
+          throw new Error('GPS is not supported by your browser.');
+        }
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 0,
+          });
+        }).catch((geoErr: GeolocationPositionError) => {
+          if (geoErr?.code === 1) {
+            throw new Error(
+              'Location permission denied. Please allow location access to anchor GPS attendance at your classroom.'
+            );
+          }
+          throw new Error('Unable to read your current GPS location. Please try again.');
+        });
+        teacherCoords = {
+          gpsLatitude: pos.coords.latitude,
+          gpsLongitude: pos.coords.longitude,
+        };
+      }
+
       const created = await apiRequest<ClassSessionItem>('/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -273,10 +297,10 @@ export function FacultyDashboard() {
           branch: newBranch,
           semester: newSemester,
           section: newSecLetter,
-          classroomId: newMethod === 'GPS' ? newClassroomId || undefined : undefined,
-          room: newMethod === 'GPS' && selectedClassroom ? selectedClassroom.name : newRoom,
+          room: newRoom,
           topic: newTopic || undefined,
           attendanceMethod: newMethod,
+          ...teacherCoords,
           openInFinalWindowNow: true,
         }),
       });
@@ -290,7 +314,7 @@ export function FacultyDashboard() {
         title: `Live Session Started (${selectedSectionCode})`,
         message:
           newMethod === 'GPS'
-            ? `GPS geofence active for ${selectedClassroom?.name ?? newRoom}. Students can mark attendance now.`
+            ? `GPS geofence anchored at your current location (${newRoom}). Nearby students can mark attendance now.`
             : newMethod === 'BARCODE_SCAN'
               ? `Barcode scanner ready for ${newRoom}. Scan student College IDs.`
               : `Classroom ${newRoom} ready. Click Generate Code to open attendance.`,
@@ -299,7 +323,7 @@ export function FacultyDashboard() {
     } catch (err) {
       pushToast({
         title: 'Creation Failed',
-        message: err instanceof ApiError ? err.message : 'Error',
+        message: err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Error',
         variant: 'error',
       });
     } finally {
@@ -892,38 +916,15 @@ export function FacultyDashboard() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-slate-500">
-                  {newMethod === 'GPS' ? 'GPS Classroom' : 'Classroom Number'}
-                </label>
-                {newMethod === 'GPS' ? (
-                  <select
-                    value={newClassroomId}
-                    onChange={(e) => {
-                      setNewClassroomId(e.target.value);
-                      const found = metadata.classrooms?.find((c) => c.id === e.target.value);
-                      if (found) setNewRoom(found.name);
-                    }}
-                    required
-                    className="neu-input w-full mt-1 text-xs"
-                  >
-                    {(metadata.classrooms ?? [])
-                      .filter((c) => c.isActive)
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} — {c.building} ({c.radiusMeters}m)
-                        </option>
-                      ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    required
-                    value={newRoom}
-                    onChange={(e) => setNewRoom(e.target.value)}
-                    placeholder="e.g. AB-304"
-                    className="neu-input w-full mt-1 text-xs font-mono"
-                  />
-                )}
+                <label className="text-xs font-semibold text-slate-500">Classroom Number</label>
+                <input
+                  type="text"
+                  required
+                  value={newRoom}
+                  onChange={(e) => setNewRoom(e.target.value)}
+                  placeholder="e.g. AB-304"
+                  className="neu-input w-full mt-1 text-xs font-mono"
+                />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-500">Lecture Topic (Optional)</label>
@@ -936,6 +937,13 @@ export function FacultyDashboard() {
                 />
               </div>
             </div>
+
+            {newMethod === 'GPS' && (
+              <div className="rounded-xl px-3 py-2 bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                Your current GPS location will be captured automatically as the classroom geofence anchor when you launch this session.
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-1">
               <button
