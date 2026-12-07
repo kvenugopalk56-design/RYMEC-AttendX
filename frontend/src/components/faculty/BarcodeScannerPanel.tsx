@@ -65,6 +65,7 @@ export function BarcodeScannerPanel({
   const [processing, setProcessing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const lastScannedRef = useRef<{ value: string; time: number } | null>(null);
+  const processingRef = useRef(false);
 
   // Camera scanner state
   const [cameraActive, setCameraActive] = useState(false);
@@ -158,20 +159,21 @@ export function BarcodeScannerPanel({
 
   const processBarcode = useCallback(
     async (rawCode: string) => {
-      const cleaned = rawCode.trim();
-      if (!cleaned) return;
+      const cleaned = rawCode.replace(/[\r\n\t]+/g, '').trim();
+      if (!cleaned || processingRef.current) return;
 
-      // Prevent accidental rapid duplicate scans within 2.5 seconds
+      // Prevent accidental rapid duplicate scans within 1.8 seconds
       const now = Date.now();
       if (
         lastScannedRef.current &&
         lastScannedRef.current.value === cleaned &&
-        now - lastScannedRef.current.time < 2500
+        now - lastScannedRef.current.time < 1800
       ) {
         return;
       }
       lastScannedRef.current = { value: cleaned, time: now };
 
+      processingRef.current = true;
       setProcessing(true);
       setScanError(null);
       try {
@@ -184,11 +186,30 @@ export function BarcodeScannerPanel({
         );
         setLastSuccess(res);
         setScanHistory((prev) => [res, ...prev.slice(0, 14)]);
+        // Subtle confirmation beep
+        try {
+          const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = 880;
+            gain.gain.value = 0.08;
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.09);
+          }
+        } catch {
+          // ignore audio restriction
+        }
         await loadCenter();
       } catch (err) {
         const msg = err instanceof ApiError ? err.message : 'Barcode scan failed';
         setScanError(msg);
       } finally {
+        processingRef.current = false;
         setProcessing(false);
         setBarcodeInput('');
         if (!cameraActive) {
@@ -212,12 +233,20 @@ export function BarcodeScannerPanel({
       await new Promise((r) => setTimeout(r, 80));
       const scanner = new Html5Qrcode(scannerElementId, {
         formatsToSupport: SUPPORTED_BARCODE_FORMATS,
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
         verbose: false,
       });
       qrScannerRef.current = scanner;
       await scanner.start(
         { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 280, height: 150 } },
+        {
+          fps: 20,
+          qrbox: (viewfinderWidth, viewfinderHeight) => ({
+            width: Math.min(360, Math.floor(viewfinderWidth * 0.85)),
+            height: Math.min(200, Math.floor(viewfinderHeight * 0.55)),
+          }),
+          disableFlip: false,
+        },
         (decodedText) => {
           processBarcode(decodedText);
         },

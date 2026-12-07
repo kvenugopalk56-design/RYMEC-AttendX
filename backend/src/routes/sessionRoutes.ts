@@ -1125,9 +1125,19 @@ router.post(
         throw new AppError(400, 'Attendance session has expired.', 'SESSION_EXPIRED');
       }
 
-      const cleanBarcode = body.barcode.trim();
-      const student = await prisma.student.findUnique({
-        where: { barcodeToken: cleanBarcode },
+      const cleanBarcode = body.barcode.replace(/[\r\n\t]+/g, '').trim();
+      const upperBarcode = cleanBarcode.toUpperCase();
+      const usnMatch = upperBarcode.match(/\b[1-4][A-Z]{2}\d{2}[A-Z]{2,4}\d{3}\b/);
+      const extractedUsn = usnMatch ? usnMatch[0] : null;
+
+      const student = await prisma.student.findFirst({
+        where: {
+          OR: [
+            { barcodeToken: { equals: cleanBarcode, mode: 'insensitive' } },
+            { usn: { equals: upperBarcode, mode: 'insensitive' } },
+            ...(extractedUsn ? [{ usn: { equals: extractedUsn, mode: 'insensitive' as const } }] : []),
+          ],
+        },
         include: {
           user: { select: { id: true, fullName: true, isActive: true } },
           enrollments: { where: { subjectId: session.subjectId, isActive: true } },
