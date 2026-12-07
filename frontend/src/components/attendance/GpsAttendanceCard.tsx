@@ -105,63 +105,77 @@ export function GpsAttendanceCard({
     }
 
     setSubmitting(true);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        try {
-          const res = await apiRequest<GpsSuccessReceipt>(
-            `/api/sessions/${session.id}/gps-attendance`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-                accuracy: position.coords.accuracy,
-                timestamp: position.timestamp,
-              }),
-            }
-          );
-          setReceipt(res);
-          setPermissionState('granted');
-          onMarked?.();
-        } catch (err) {
-          if (err instanceof ApiError) {
-            setErrorCode(err.code);
-            setErrorMsg(err.message);
-          } else {
-            setErrorCode('NETWORK_ERROR');
-            setErrorMsg('Network error while verifying location. Please check your connection and try again.');
+    const submitPosition = async (position: GeolocationPosition) => {
+      try {
+        const res = await apiRequest<GpsSuccessReceipt>(
+          `/api/sessions/${session.id}/gps-attendance`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              accuracy: position.coords.accuracy,
+              timestamp: position.timestamp,
+            }),
           }
-        } finally {
-          setSubmitting(false);
-        }
-      },
-      (geoErr) => {
-        setSubmitting(false);
-        if (geoErr.code === geoErr.PERMISSION_DENIED) {
-          setPermissionState('denied');
-          setErrorCode('PERMISSION_DENIED');
-          setErrorMsg(
-            'Location permission was denied. Please enable Location access for this site in your browser settings (lock/site icon next to the URL) and try again.'
-          );
-        } else if (geoErr.code === geoErr.POSITION_UNAVAILABLE) {
-          setPermissionState('unavailable');
-          setErrorCode('GPS_UNAVAILABLE');
-          setErrorMsg(
-            hasActiveBarcodeSession
-              ? 'GPS signal is unavailable. An authorized Barcode Attendance session is active — please ask your faculty to scan your College ID.'
-              : 'Unable to acquire GPS location. Please move near a window or enable device location services.'
-          );
-        } else if (geoErr.code === geoErr.TIMEOUT) {
-          setErrorCode('GPS_TIMEOUT');
-          setErrorMsg('Location request timed out. Please try again.');
+        );
+        setReceipt(res);
+        setPermissionState('granted');
+        onMarked?.();
+      } catch (err) {
+        if (err instanceof ApiError) {
+          setErrorCode(err.code);
+          setErrorMsg(err.message);
         } else {
-          setErrorCode('GPS_ERROR');
-          setErrorMsg('Unable to read device location. Please try again.');
+          setErrorCode('NETWORK_ERROR');
+          setErrorMsg('Network error while verifying location. Please check your connection and try again.');
+        }
+      } finally {
+        setSubmitting(false);
+      }
+    };
+
+    const handleGeoFailure = (geoErr: GeolocationPositionError) => {
+      setSubmitting(false);
+      if (geoErr.code === geoErr.PERMISSION_DENIED) {
+        setPermissionState('denied');
+        setErrorCode('PERMISSION_DENIED');
+        setErrorMsg(
+          'Location permission was denied. Please enable Location access for this site in your browser settings (lock/site icon next to the URL) and try again.'
+        );
+      } else if (geoErr.code === geoErr.POSITION_UNAVAILABLE) {
+        setPermissionState('unavailable');
+        setErrorCode('GPS_UNAVAILABLE');
+        setErrorMsg(
+          hasActiveBarcodeSession
+            ? 'GPS signal is unavailable. An authorized Barcode Attendance session is active — please ask your faculty to scan your College ID.'
+            : 'Unable to acquire GPS location. Please enable device location services and try again.'
+        );
+      } else if (geoErr.code === geoErr.TIMEOUT) {
+        setErrorCode('GPS_TIMEOUT');
+        setErrorMsg('Location request timed out. Please try again.');
+      } else {
+        setErrorCode('GPS_ERROR');
+        setErrorMsg('Unable to read device location. Please try again.');
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      submitPosition,
+      (geoErr) => {
+        if (geoErr.code === geoErr.TIMEOUT || geoErr.code === geoErr.POSITION_UNAVAILABLE) {
+          navigator.geolocation.getCurrentPosition(submitPosition, handleGeoFailure, {
+            enableHighAccuracy: false,
+            timeout: 12000,
+            maximumAge: 60000,
+          });
+        } else {
+          handleGeoFailure(geoErr);
         }
       },
       {
         enableHighAccuracy: true,
-        timeout: 15000,
+        timeout: 10000,
         maximumAge: 0,
       }
     );
