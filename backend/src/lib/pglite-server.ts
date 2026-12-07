@@ -27,17 +27,25 @@ export async function startEmbeddedPostgres(options?: {
   const db = new PGlite(dataDir === 'memory://' ? undefined : dataDir);
   await db.waitReady;
 
-  const migrationPath = path.resolve(
-    process.cwd(),
-    'prisma/migrations/20261129000000_init/migration.sql'
-  );
+  const migrationsDir = path.resolve(process.cwd(), 'prisma/migrations');
   const checkTable = await db.query<{ exists: string | null }>(
-    `SELECT to_regclass('public.users') AS exists;`
+    `SELECT to_regclass('public.classrooms') AS exists;`
   );
 
-  if (!checkTable.rows[0]?.exists && fs.existsSync(migrationPath)) {
-    const rawSql = fs.readFileSync(migrationPath, 'utf8').replace(/^\uFEFF/, '');
-    await db.exec(rawSql);
+  if (!checkTable.rows[0]?.exists && fs.existsSync(migrationsDir)) {
+    const entries = fs
+      .readdirSync(migrationsDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+
+    for (const dirName of entries) {
+      const sqlFile = path.join(migrationsDir, dirName, 'migration.sql');
+      if (fs.existsSync(sqlFile)) {
+        const rawSql = fs.readFileSync(sqlFile, 'utf8').replace(/^\uFEFF/, '');
+        await db.exec(rawSql);
+      }
+    }
   }
 
   const socketServer = new PGLiteSocketServer({

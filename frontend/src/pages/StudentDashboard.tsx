@@ -12,6 +12,8 @@ import {
   Smartphone,
   QrCode,
   Send,
+  MapPin,
+  ScanBarcode,
 } from 'lucide-react';
 import {
   BarChart,
@@ -29,6 +31,7 @@ import { AppShell, NavTab } from '../components/layout/AppShell';
 import { ClayMetricCard } from '../components/ui/ClayMetricCard';
 import { StatusChip } from '../components/ui/StatusChip';
 import { SixCharCodeInput } from '../components/attendance/SixCharCodeInput';
+import { GpsAttendanceCard } from '../components/attendance/GpsAttendanceCard';
 import { AttendanceCalendar } from '../components/attendance/AttendanceCalendar';
 import { AttendanceSimulator } from '../components/attendance/AttendanceSimulator';
 import { AppealItem, IncidentItem } from '../types';
@@ -83,10 +86,14 @@ interface StudentDashboardData {
     id: string;
     subject: { id: string; code: string; name: string };
     section: { name: string };
+    classroom?: { id: string; name: string; building: string; radiusMeters: number } | null;
     facultyName: string;
     room: string;
     topic?: string | null;
     status: string;
+    attendanceMethod?: 'DYNAMIC_CODE' | 'GPS' | 'BARCODE_SCAN';
+    gpsRadiusMeters?: number | null;
+    maxGpsAccuracyMeters?: number | null;
     codeWindowOpen: boolean;
     activeCodeExpiresAt: string | null;
     myRequest: {
@@ -95,6 +102,23 @@ interface StudentDashboardData {
       submittedAt: string;
       rejectionReason?: string | null;
     } | null;
+    myRecord?: {
+      id: string;
+      status: 'PRESENT' | 'ABSENT' | 'EXCUSED';
+      method: string;
+      markedAt: string;
+      remarks?: string | null;
+    } | null;
+  }>;
+  recentRecords?: Array<{
+    id: string;
+    status: 'PRESENT' | 'ABSENT' | 'EXCUSED';
+    method: string;
+    markedAt: string;
+    remarks?: string | null;
+    session: {
+      subject: { id: string; code: string; name: string };
+    };
   }>;
   incidents: IncidentItem[];
   appeals: AppealItem[];
@@ -212,9 +236,18 @@ export function StudentDashboard() {
   };
 
   const openCodeCount = data?.sessions.filter((s) => s.codeWindowOpen).length ?? 0;
+  const gpsSessions = data?.sessions.filter((s) => s.attendanceMethod === 'GPS') ?? [];
+  const activeGpsCount = gpsSessions.filter(
+    (s) => s.status !== 'FINALIZED' && !s.myRecord
+  ).length;
+  const hasActiveBarcodeSession =
+    data?.sessions.some(
+      (s) => s.attendanceMethod === 'BARCODE_SCAN' && s.status !== 'FINALIZED'
+    ) ?? false;
 
   const tabs: NavTab[] = [
     { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'gps', label: 'GPS Attendance', icon: MapPin, badge: activeGpsCount },
     { id: 'submit', label: 'Submit Code', icon: KeyRound, badge: openCodeCount },
     { id: 'simulator', label: 'Simulator & Calendar', icon: Calculator },
     { id: 'timetable', label: 'Timetable', icon: Calendar },
@@ -257,16 +290,28 @@ export function StudentDashboard() {
               </p>
             </div>
 
-            {openCodeCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('submit')}
-                className="neu-btn px-5 py-3 bg-gradient-to-r from-emerald-600 to-cyan-600 text-white text-xs flex items-center gap-2 shadow-lg animate-pulse"
-              >
-                <KeyRound className="h-4 w-4" />
-                {openCodeCount} Active Code Window Open — Submit Now
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {activeGpsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('gps')}
+                  className="neu-btn px-5 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs flex items-center gap-2 shadow-lg"
+                >
+                  <MapPin className="h-4 w-4" />
+                  {activeGpsCount} GPS Attendance Active — Mark Now
+                </button>
+              )}
+              {openCodeCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('submit')}
+                  className="neu-btn px-5 py-3 bg-gradient-to-r from-blue-600 to-cyan-600 text-white text-xs flex items-center gap-2 shadow-lg animate-pulse"
+                >
+                  <KeyRound className="h-4 w-4" />
+                  {openCodeCount} Active Code Window Open — Submit Now
+                </button>
+              )}
+            </div>
           </div>
 
           {activeTab === 'overview' && (
@@ -310,24 +355,67 @@ export function StudentDashboard() {
                     Active & Today&apos;s Class Sessions
                   </h2>
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {data.sessions.map((s) => (
-                      <div key={s.id} className="space-y-2">
-                        <SixCharCodeInput
-                          session={s}
-                          studentUsn={data.profile.usn}
-                          onSubmitted={loadDashboard}
-                        />
-                        {s.status !== 'FINALIZED' && !s.myRequest && (
-                          <button
-                            type="button"
-                            onClick={() => handleCheckInSignal(s.id)}
-                            className="neu-btn px-3 py-1.5 text-[11px] bg-slate-900/5 dark:bg-white/5 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300 flex items-center gap-1.5"
-                          >
-                            <QrCode className="h-3.5 w-3.5 text-cyan-500" /> Log Supporting Classroom QR / Wi-Fi Signal
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                    {data.sessions.map((s) => {
+                      if (s.attendanceMethod === 'GPS') {
+                        return (
+                          <GpsAttendanceCard
+                            key={s.id}
+                            session={s}
+                            studentName={data.profile.fullName}
+                            studentUsn={data.profile.usn}
+                            hasActiveBarcodeSession={hasActiveBarcodeSession}
+                            onMarked={loadDashboard}
+                          />
+                        );
+                      }
+                      if (s.attendanceMethod === 'BARCODE_SCAN') {
+                        return (
+                          <div key={s.id} className="liquid-glass rounded-2xl p-5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-xs font-bold text-violet-500">
+                                {s.subject.code}
+                              </span>
+                              <StatusChip status="BARCODE_SCAN" />
+                            </div>
+                            <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                              {s.subject.name}
+                            </h4>
+                            <p className="text-xs text-slate-500">
+                              Room {s.room} • {s.facultyName}
+                            </p>
+                            {s.myRecord?.status === 'PRESENT' ? (
+                              <div className="rounded-xl p-3 bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-600 dark:text-emerald-300 flex items-center gap-2 font-semibold">
+                                <CheckCircle2 className="h-4 w-4" />
+                                Marked PRESENT via College ID Barcode Scan
+                              </div>
+                            ) : (
+                              <div className="rounded-xl p-3 bg-violet-500/10 border border-violet-500/20 text-xs text-violet-600 dark:text-violet-300 flex items-center gap-2">
+                                <ScanBarcode className="h-4 w-4 shrink-0" />
+                                Faculty-operated barcode session active. Present your College ID card to your instructor.
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={s.id} className="space-y-2">
+                          <SixCharCodeInput
+                            session={s}
+                            studentUsn={data.profile.usn}
+                            onSubmitted={loadDashboard}
+                          />
+                          {s.status !== 'FINALIZED' && !s.myRequest && (
+                            <button
+                              type="button"
+                              onClick={() => handleCheckInSignal(s.id)}
+                              className="neu-btn px-3 py-1.5 text-[11px] bg-slate-900/5 dark:bg-white/5 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-300 flex items-center gap-1.5"
+                            >
+                              <QrCode className="h-3.5 w-3.5 text-cyan-500" /> Log Supporting Classroom QR / Wi-Fi Signal
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -407,6 +495,78 @@ export function StudentDashboard() {
                 </div>
               </div>
             </>
+          )}
+
+          {activeTab === 'gps' && (
+            <div className="space-y-5">
+              <div className="liquid-glass rounded-2xl p-5 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold">GPS Classroom Attendance</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Click Mark Attendance when inside the classroom geofence. Attendance is automatically marked PRESENT without faculty approval.
+                  </p>
+                </div>
+                <MapPin className="h-6 w-6 text-emerald-500 shrink-0" />
+              </div>
+
+              {gpsSessions.length === 0 ? (
+                <div className="liquid-glass rounded-2xl p-8 text-center text-sm text-slate-500">
+                  No active GPS attendance sessions for your section right now.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {gpsSessions.map((s) => (
+                    <GpsAttendanceCard
+                      key={s.id}
+                      session={s}
+                      studentName={data.profile.fullName}
+                      studentUsn={data.profile.usn}
+                      hasActiveBarcodeSession={hasActiveBarcodeSession}
+                      onMarked={loadDashboard}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div className="liquid-glass rounded-2xl p-5">
+                <h3 className="text-sm font-bold mb-3">Recent Attendance & Method History</h3>
+                {(data.recentRecords ?? []).length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">No attendance records yet.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 uppercase text-[10px]">
+                          <th className="py-2 pr-3">Subject</th>
+                          <th className="py-2 px-3">Method</th>
+                          <th className="py-2 px-3">Marked At</th>
+                          <th className="py-2 pl-3 text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/50 dark:divide-white/5">
+                        {(data.recentRecords ?? []).map((rec) => (
+                          <tr key={rec.id}>
+                            <td className="py-2.5 pr-3 font-semibold">
+                              <span className="font-mono text-blue-500 mr-1.5">{rec.session.subject.code}</span>
+                              {rec.session.subject.name}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <StatusChip status={rec.method} />
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">
+                              {new Date(rec.markedAt).toLocaleString()}
+                            </td>
+                            <td className="py-2.5 pl-3 text-right">
+                              <StatusChip status={rec.status} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {activeTab === 'submit' && (

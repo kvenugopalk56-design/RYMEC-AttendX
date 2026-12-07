@@ -300,12 +300,30 @@ export async function runSeed(prisma: PrismaClient) {
     minAttendancePct: 75.0,
   }));
 
-  await prisma.subject.createMany({
-    data: subjectRows,
-    skipDuplicates: true,
-  });
+  for (let i = 0; i < subjectRows.length; i += 50) {
+    await prisma.subject.createMany({
+      data: subjectRows.slice(i, i + 50),
+      skipDuplicates: true,
+    });
+  }
 
-  // 8. Auto-enroll any existing real students into their matching VTU subjects
+  // 8. Seed default RYMEC classrooms with GPS coordinates
+  const defaultClassrooms = [
+    { name: 'AB-304', building: 'Academic Block', latitude: 15.1394, longitude: 76.9214, radiusMeters: 30 },
+    { name: 'AB-305', building: 'Academic Block', latitude: 15.1395, longitude: 76.9215, radiusMeters: 30 },
+    { name: 'AB-306', building: 'Academic Block', latitude: 15.1396, longitude: 76.9216, radiusMeters: 30 },
+    { name: 'CS-LAB-1', building: 'CSE Innovation Center', latitude: 15.1398, longitude: 76.9218, radiusMeters: 35 },
+    { name: 'EC-201', building: 'Electronics Block', latitude: 15.1391, longitude: 76.9211, radiusMeters: 30 },
+  ];
+  for (const room of defaultClassrooms) {
+    await prisma.classroom.upsert({
+      where: { name: room.name },
+      update: {},
+      create: room,
+    });
+  }
+
+  // 9. Auto-enroll any existing real students into their matching VTU subjects
   const existingStudents = await prisma.student.findMany({
     include: { section: true },
   });

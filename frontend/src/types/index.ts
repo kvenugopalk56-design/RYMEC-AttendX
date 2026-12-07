@@ -23,19 +23,38 @@ export interface AuthUser {
   } | null;
 }
 
+export type AttendanceMethodType = 'DYNAMIC_CODE' | 'GPS' | 'BARCODE_SCAN';
+
+export interface ClassroomItem {
+  id: string;
+  name: string;
+  building: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  isActive: boolean;
+}
+
 export interface ClassSessionItem {
   id: string;
   subjectId: string;
   facultyId: string;
   sectionId: string;
+  classroomId?: string | null;
   sessionDate: string;
   scheduledStart: string;
   scheduledEnd: string;
   room: string;
   topic?: string | null;
   status: 'SCHEDULED' | 'ACTIVE' | 'VERIFICATION_OPEN' | 'FINALIZED' | 'CANCELLED';
+  attendanceMethod?: AttendanceMethodType;
   barcodeRequired: boolean;
   wifiSsidExpected?: string | null;
+  gpsLatitude?: number | null;
+  gpsLongitude?: number | null;
+  gpsRadiusMeters?: number | null;
+  maxGpsAccuracyMeters?: number | null;
+  classroom?: { id: string; name: string; building: string; radiusMeters: number } | null;
   hasActiveCode?: boolean;
   activeCodeMeta?: { id: string; issuedAt: string; expiresAt: string; usageCount: number } | null;
   subject: { id: string; code: string; name: string; credits?: number };
@@ -67,6 +86,7 @@ export interface RosterStudentRow {
   finalRecord: {
     id: string;
     status: 'PRESENT' | 'ABSENT' | 'EXCUSED';
+    method?: string;
     markedAt: string;
     remarks?: string | null;
   } | null;

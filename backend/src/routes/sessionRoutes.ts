@@ -5,6 +5,7 @@ import {
   AttendanceStatus,
   DeviceStatus,
   IncidentStatus,
+  Prisma,
   RequestStatus,
   RoleName,
   SessionStatus,
@@ -18,6 +19,7 @@ import {
   hashAttendanceCode,
   verifyAttendanceCodeHash,
 } from '../lib/crypto';
+import { evaluateGpsSpoofingIndicators, haversineDistanceMeters } from '../lib/geo';
 import { emitSessionEvent, emitTerminalLog } from '../lib/socket';
 import { logAudit } from '../services/auditService';
 import { createNotification, notifyMultipleUsers } from '../services/notificationService';
@@ -36,6 +38,20 @@ const codeSubmitLimiter = rateLimit({
     error: {
       code: 'RATE_LIMITED',
       message: 'Too many code submission attempts. Please wait before retrying.',
+    },
+  },
+});
+
+const gpsSubmitLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Too many GPS attendance attempts. Please wait before retrying.',
     },
   },
 });
@@ -65,6 +81,7 @@ router.get('/', requireAuth, async (req, res, next) => {
       include: {
         subject: { select: { id: true, code: true, name: true, credits: true } },
         section: { select: { id: true, name: true } },
+        classroom: { select: { id: true, name: true, building: true, radiusMeters: true } },
         faculty: { include: { user: { select: { fullName: true, email: true } } } },
         codes: {
           where: { isActive: true, expiresAt: { gt: new Date() } },
@@ -98,10 +115,14 @@ const createSessionSchema = z.object({
   branch: z.string().optional(),
   semester: z.coerce.number().min(1).max(8).optional(),
   section: z.string().optional(),
+  classroomId: z.string().optional(),
   room: z.string().min(1),
   topic: z.string().optional(),
   durationMinutes: z.coerce.number().min(15).max(180).default(60),
   openInFinalWindowNow: z.boolean().default(true),
+  attendanceMethod: z
+    .enum([VerificationMethod.DYNAMIC_CODE, VerificationMethod.GPS, VerificationMethod.BARCODE_SCAN])
+    .default(VerificationMethod.DYNAMIC_CODE),
   barcodeRequired: z.boolean().default(false),
   wifiSsidExpected: z.string().optional(),
 });
@@ -168,6 +189,46 @@ router.post(
         throw new AppError(400, 'No faculty profile associated with this session', 'INVALID_FACULTY');
       }
 
+      // Check institutional/department policy for selected attendance method
+      const policy = await prisma.attendancePolicy.findFirst({
+        where: {
+          OR: [{ departmentId: subject.departmentId }, { departmentId: null }],
+        },
+        orderBy: { departmentId: 'desc' },
+      });
+
+      if (body.attendanceMethod === VerificationMethod.GPS && policy && !policy.gpsEnabled) {
+        throw new AppError(400, 'GPS attendance is currently disabled by administrator policy.', 'GPS_DISABLED');
+      }
+      if (body.attendanceMethod === VerificationMethod.BARCODE_SCAN && policy && !policy.barcodeEnabled) {
+        throw new AppError(400, 'Barcode attendance is currently disabled by administrator policy.', 'BARCODE_DISABLED');
+      }
+
+      let resolvedClassroom: {
+        id: string;
+        name: string;
+        latitude: number;
+        longitude: number;
+        radiusMeters: number;
+        isActive: boolean;
+      } | null = null;
+
+      if (body.classroomId) {
+        resolvedClassroom = await prisma.classroom.findUnique({ where: { id: body.classroomId } });
+      } else if (body.room) {
+        resolvedClassroom = await prisma.classroom.findUnique({ where: { name: body.room.trim() } });
+      }
+
+      if (body.attendanceMethod === VerificationMethod.GPS) {
+        if (!resolvedClassroom || !resolvedClassroom.isActive) {
+          throw new AppError(
+            400,
+            'Selected classroom does not have an active GPS geofence configured.',
+            'CLASSROOM_GPS_REQUIRED'
+          );
+        }
+      }
+
       const now = new Date();
       const scheduledStart = body.openInFinalWindowNow
         ? new Date(now.getTime() - (body.durationMinutes - 8) * 60 * 1000)
@@ -181,25 +242,46 @@ router.post(
         select: { id: true },
       });
 
+      const initialStatus =
+        body.attendanceMethod === VerificationMethod.DYNAMIC_CODE
+          ? SessionStatus.ACTIVE
+          : SessionStatus.VERIFICATION_OPEN;
+
       const session = await prisma.classSession.create({
         data: {
           subjectId: body.subjectId,
           facultyId,
           sectionId: resolvedSectionId,
+          classroomId: resolvedClassroom?.id ?? null,
           sessionDate: now,
           scheduledStart,
           scheduledEnd,
           verificationOpensAt,
           startedAt: now,
-          room: body.room,
+          room: resolvedClassroom?.name ?? body.room,
           topic: body.topic ?? `${subject.name} Lecture`,
-          status: SessionStatus.ACTIVE,
-          barcodeRequired: body.barcodeRequired,
+          status: initialStatus,
+          attendanceMethod: body.attendanceMethod,
+          barcodeRequired:
+            body.attendanceMethod === VerificationMethod.BARCODE_SCAN ? true : body.barcodeRequired,
           wifiSsidExpected: body.wifiSsidExpected ?? 'RYMEC-CAMPUS-5G',
+          gpsLatitude:
+            body.attendanceMethod === VerificationMethod.GPS ? resolvedClassroom!.latitude : null,
+          gpsLongitude:
+            body.attendanceMethod === VerificationMethod.GPS ? resolvedClassroom!.longitude : null,
+          gpsRadiusMeters:
+            body.attendanceMethod === VerificationMethod.GPS
+              ? resolvedClassroom!.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30
+              : null,
+          maxGpsAccuracyMeters:
+            body.attendanceMethod === VerificationMethod.GPS
+              ? policy?.maxGpsAccuracyMeters ?? 30
+              : null,
         },
         include: {
           subject: true,
           section: true,
+          classroom: true,
         },
       });
 
@@ -764,6 +846,404 @@ router.post(
   }
 );
 
+const gpsAttendanceSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracy: z.number().min(0),
+  timestamp: z.number().optional(),
+});
+
+/**
+ * POST /api/sessions/:id/gps-attendance
+ * Student submits GPS coordinates. Backend validates geofence, accuracy, enrollment, and marks PRESENT directly.
+ */
+router.post(
+  '/:id/gps-attendance',
+  requireAuth,
+  requireRole(RoleName.STUDENT),
+  gpsSubmitLimiter,
+  async (req, res, next) => {
+    try {
+      const body = gpsAttendanceSchema.parse(req.body);
+      const studentId = req.user!.studentId;
+      if (!studentId) throw new AppError(404, 'Student profile not found', 'STUDENT_NOT_FOUND');
+
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: {
+          subject: true,
+          section: true,
+          classroom: true,
+        },
+      });
+      if (!session) throw new AppError(404, 'Class session not found', 'NOT_FOUND');
+
+      if (session.attendanceMethod !== VerificationMethod.GPS) {
+        throw new AppError(
+          400,
+          'GPS attendance is not enabled for this class session.',
+          'INVALID_ATTENDANCE_METHOD'
+        );
+      }
+
+      if (session.status === SessionStatus.FINALIZED || session.status === SessionStatus.CANCELLED) {
+        throw new AppError(400, 'Attendance session has already ended.', 'SESSION_ENDED');
+      }
+
+      const now = new Date();
+      if (now > session.scheduledEnd) {
+        throw new AppError(400, 'Attendance session has expired.', 'SESSION_EXPIRED');
+      }
+
+      if (session.gpsLatitude === null || session.gpsLongitude === null) {
+        throw new AppError(400, 'Classroom GPS coordinates are not configured for this session.', 'NO_GEOFENCE');
+      }
+
+      const student = await prisma.student.findUnique({
+        where: { id: studentId },
+        include: {
+          user: { select: { id: true, fullName: true, isActive: true } },
+          enrollments: { where: { subjectId: session.subjectId, isActive: true } },
+        },
+      });
+
+      if (!student || !student.user.isActive) {
+        throw new AppError(403, 'Student account is inactive.', 'INACTIVE_STUDENT');
+      }
+      if (student.sectionId !== session.sectionId) {
+        throw new AppError(403, 'You do not belong to this class section.', 'WRONG_SECTION');
+      }
+      if (student.enrollments.length === 0) {
+        throw new AppError(403, 'You are not enrolled in this subject.', 'NOT_ENROLLED');
+      }
+
+      if (body.timestamp !== undefined) {
+        const ageMs = now.getTime() - body.timestamp;
+        if (ageMs > 120_000 || ageMs < -30_000) {
+          throw new AppError(
+            400,
+            'Location reading is stale. Please refresh your GPS location and try again.',
+            'STALE_LOCATION'
+          );
+        }
+      }
+
+      const maxAccuracy = session.maxGpsAccuracyMeters ?? 30;
+      if (body.accuracy <= 0 || body.accuracy > maxAccuracy) {
+        await prisma.verificationLog.create({
+          data: {
+            sessionId: session.id,
+            studentId: student.id,
+            method: VerificationMethod.GPS,
+            outcome: 'POOR_ACCURACY',
+            ipAddress: req.ip ?? null,
+            details: { accuracyMeters: body.accuracy, maxAccuracyMeters: maxAccuracy },
+          },
+        });
+        throw new AppError(
+          400,
+          'Unable to verify your location accurately. Please try again.',
+          'POOR_GPS_ACCURACY'
+        );
+      }
+
+      const distanceMeters = haversineDistanceMeters(
+        body.latitude,
+        body.longitude,
+        session.gpsLatitude,
+        session.gpsLongitude
+      );
+      const allowedRadius = session.gpsRadiusMeters ?? 30;
+
+      if (distanceMeters > allowedRadius) {
+        await prisma.verificationLog.create({
+          data: {
+            sessionId: session.id,
+            studentId: student.id,
+            method: VerificationMethod.GPS,
+            outcome: 'OUTSIDE_GEOFENCE',
+            ipAddress: req.ip ?? null,
+            details: {
+              distanceMeters,
+              allowedRadiusMeters: allowedRadius,
+              accuracyMeters: body.accuracy,
+            },
+          },
+        });
+        throw new AppError(
+          400,
+          'You are outside the permitted classroom attendance area.',
+          'OUTSIDE_GEOFENCE'
+        );
+      }
+
+      const spoofing = evaluateGpsSpoofingIndicators({
+        latitude: body.latitude,
+        longitude: body.longitude,
+        accuracy: body.accuracy,
+        timestampMs: body.timestamp,
+        nowMs: now.getTime(),
+      });
+
+      const verificationMeta = {
+        distanceMeters,
+        accuracyMeters: Number(body.accuracy.toFixed(2)),
+        allowedRadiusMeters: allowedRadius,
+        clientTimestamp: body.timestamp ?? null,
+        spoofingIndicators: spoofing.indicators,
+      };
+
+      try {
+        await prisma.$transaction(async (tx) => {
+          const existingRecord = await tx.attendanceRecord.findUnique({
+            where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } },
+          });
+          if (existingRecord) {
+            throw new AppError(
+              409,
+              'Attendance already marked for this session.',
+              'DUPLICATE_ATTENDANCE'
+            );
+          }
+
+          await tx.attendanceRecord.create({
+            data: {
+              sessionId: session.id,
+              studentId: student.id,
+              status: AttendanceStatus.PRESENT,
+              method: VerificationMethod.GPS,
+              markedAt: now,
+              remarks: `Auto-verified via GPS geofence (${distanceMeters}m)`,
+              verificationMeta,
+            },
+          });
+
+          await tx.attendanceEntryLog.create({
+            data: {
+              sessionId: session.id,
+              studentId: student.id,
+              method: VerificationMethod.GPS,
+              ipAddress: req.ip ?? null,
+              evidenceData: verificationMeta,
+            },
+          });
+
+          await tx.verificationLog.create({
+            data: {
+              sessionId: session.id,
+              studentId: student.id,
+              method: VerificationMethod.GPS,
+              outcome: 'PRESENT',
+              ipAddress: req.ip ?? null,
+              details: verificationMeta,
+            },
+          });
+        });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+          throw new AppError(409, 'Attendance already marked for this session.', 'DUPLICATE_ATTENDANCE');
+        }
+        throw err;
+      }
+
+      invalidateApprovalCenterCache(session.id);
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'GPS_ATTENDANCE_MARKED',
+        entityType: 'AttendanceRecord',
+        entityId: `${session.id}:${student.id}`,
+        ipAddress: req.ip,
+        details: verificationMeta,
+        terminalLevel: 'OK',
+        terminalMessage: `${student.usn} auto-marked PRESENT via GPS (${distanceMeters}m, ±${Math.round(body.accuracy)}m)`,
+      });
+
+      emitSessionEvent(session.id, 'session:student_reviewed', {
+        sessionId: session.id,
+        studentId: student.id,
+        method: 'GPS',
+        status: 'PRESENT',
+      });
+
+      res.status(201).json({
+        success: true,
+        data: {
+          studentName: student.user.fullName,
+          usn: student.usn,
+          subjectCode: session.subject.code,
+          subjectName: session.subject.name,
+          date: now.toISOString().slice(0, 10),
+          time: now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          markedAt: now.toISOString(),
+          method: 'GPS',
+          status: 'PRESENT',
+          distanceMeters,
+          accuracyMeters: body.accuracy,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const barcodeScanSchema = z.object({
+  barcode: z.string().trim().min(1, 'Barcode value is required').max(128),
+});
+
+/**
+ * POST /api/sessions/:id/barcode-scan
+ * Faculty scans a student's physical College ID barcode to mark PRESENT immediately.
+ */
+router.post(
+  '/:id/barcode-scan',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN),
+  async (req, res, next) => {
+    try {
+      const body = barcodeScanSchema.parse(req.body);
+      const session = await prisma.classSession.findUnique({
+        where: { id: String(req.params.id) },
+        include: { subject: true, section: true },
+      });
+      if (!session) throw new AppError(404, 'Class session not found', 'NOT_FOUND');
+
+      const facultyId = req.user!.facultyId ?? session.facultyId;
+      if (req.user!.role === RoleName.FACULTY && session.facultyId !== facultyId) {
+        throw new AppError(403, 'You are not authorized to scan for this class session.', 'FORBIDDEN');
+      }
+
+      if (session.status === SessionStatus.FINALIZED || session.status === SessionStatus.CANCELLED) {
+        throw new AppError(400, 'Cannot scan barcodes for a finalized or cancelled session.', 'SESSION_ENDED');
+      }
+
+      const now = new Date();
+      if (now > session.scheduledEnd) {
+        throw new AppError(400, 'Attendance session has expired.', 'SESSION_EXPIRED');
+      }
+
+      const cleanBarcode = body.barcode.trim();
+      const student = await prisma.student.findUnique({
+        where: { barcodeToken: cleanBarcode },
+        include: {
+          user: { select: { id: true, fullName: true, isActive: true } },
+          enrollments: { where: { subjectId: session.subjectId, isActive: true } },
+        },
+      });
+
+      if (!student) {
+        throw new AppError(404, 'Unregistered or invalid college ID barcode.', 'UNREGISTERED_BARCODE');
+      }
+      if (!student.user.isActive) {
+        throw new AppError(403, 'Student account is inactive.', 'INACTIVE_STUDENT');
+      }
+      if (student.sectionId !== session.sectionId) {
+        throw new AppError(400, 'Student does not belong to this class section.', 'WRONG_SECTION');
+      }
+      if (student.enrollments.length === 0) {
+        throw new AppError(400, 'Student is not enrolled in this subject.', 'NOT_ENROLLED');
+      }
+
+      const verificationMeta = {
+        barcodeToken: cleanBarcode,
+        scannedByUserId: req.user!.userId,
+      };
+
+      try {
+        await prisma.$transaction(async (tx) => {
+          const existingRecord = await tx.attendanceRecord.findUnique({
+            where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } },
+          });
+          if (existingRecord) {
+            throw new AppError(
+              409,
+              'Attendance already marked for this session.',
+              'DUPLICATE_ATTENDANCE'
+            );
+          }
+
+          await tx.attendanceRecord.create({
+            data: {
+              sessionId: session.id,
+              studentId: student.id,
+              status: AttendanceStatus.PRESENT,
+              method: VerificationMethod.BARCODE_SCAN,
+              finalizedByFacultyId: facultyId,
+              markedAt: now,
+              remarks: 'Verified via College ID barcode scan',
+              verificationMeta,
+            },
+          });
+
+          await tx.attendanceEntryLog.create({
+            data: {
+              sessionId: session.id,
+              studentId: student.id,
+              method: VerificationMethod.BARCODE_SCAN,
+              ipAddress: req.ip ?? null,
+              evidenceData: verificationMeta,
+            },
+          });
+
+          await tx.verificationLog.create({
+            data: {
+              sessionId: session.id,
+              studentId: student.id,
+              method: VerificationMethod.BARCODE_SCAN,
+              outcome: 'PRESENT',
+              ipAddress: req.ip ?? null,
+              details: verificationMeta,
+            },
+          });
+        });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+          throw new AppError(409, 'Attendance already marked for this session.', 'DUPLICATE_ATTENDANCE');
+        }
+        throw err;
+      }
+
+      invalidateApprovalCenterCache(session.id);
+
+      await logAudit({
+        userId: req.user!.userId,
+        action: 'BARCODE_ATTENDANCE_MARKED',
+        entityType: 'AttendanceRecord',
+        entityId: `${session.id}:${student.id}`,
+        ipAddress: req.ip,
+        details: verificationMeta,
+        terminalLevel: 'OK',
+        terminalMessage: `${student.usn} marked PRESENT via College ID Barcode (${session.subject.code})`,
+      });
+
+      emitSessionEvent(session.id, 'session:student_reviewed', {
+        sessionId: session.id,
+        studentId: student.id,
+        method: 'BARCODE',
+        status: 'PRESENT',
+      });
+
+      res.status(201).json({
+        success: true,
+        data: {
+          studentId: student.id,
+          studentName: student.user.fullName,
+          usn: student.usn,
+          subjectCode: session.subject.code,
+          subjectName: session.subject.name,
+          time: now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          markedAt: now.toISOString(),
+          method: 'BARCODE',
+          status: 'PRESENT',
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 const approvalCenterCache = new Map<string, { data: any; time: number }>();
 
 export function invalidateApprovalCenterCache(sessionId: string) {
@@ -787,6 +1267,7 @@ router.get(
         include: {
           subject: true,
           section: true,
+          classroom: true,
           faculty: { include: { user: { select: { fullName: true } } } },
           codes: {
             where: { isActive: true, expiresAt: { gt: new Date() } },
@@ -1223,7 +1704,9 @@ router.post(
                 markedAt: now,
                 remarks: isExcused
                   ? 'Authorized absence exception'
-                  : 'Did not submit attendance code before finalization',
+                  : session.attendanceMethod === VerificationMethod.DYNAMIC_CODE
+                    ? 'Did not submit attendance code before finalization'
+                    : 'Did not mark attendance before session ended',
               },
             });
             if (!isExcused) absentStudentUserIds.push(en.student.userId);
