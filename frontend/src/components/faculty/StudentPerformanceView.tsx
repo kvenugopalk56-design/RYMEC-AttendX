@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronRight,
   Search,
   Users,
   CheckCircle2,
   AlertTriangle,
   TrendingUp,
+  User as UserIcon,
+  X,
+  Mail,
+  Phone,
+  Smartphone,
+  ScanBarcode,
+  Home,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -16,9 +21,11 @@ import { StatusChip } from '../ui/StatusChip';
 interface SubjectPerformance {
   code: string;
   name: string;
+  minRequiredPct: number;
   present: number;
   total: number;
   percentage: number;
+  atRisk: boolean;
 }
 
 interface StudentPerformanceRow {
@@ -26,12 +33,20 @@ interface StudentPerformanceRow {
   usn: string;
   fullName: string;
   email: string;
+  phone?: string | null;
   isActive: boolean;
   branch: string;
+  departmentName?: string;
   semesterNumber: number;
   semesterLabel: string;
   sectionName: string;
   sectionLetter: string;
+  batchYear: number;
+  accommodation: string;
+  barcodeToken?: string | null;
+  parentEmail?: string | null;
+  parentPhone?: string | null;
+  activeDevicesCount: number;
   totalClasses: number;
   presentClasses: number;
   absentClasses: number;
@@ -65,7 +80,7 @@ export function StudentPerformanceView() {
   const [tierFilter, setTierFilter] = useState<'ALL' | 'EXCELLENT' | 'ON_TRACK' | 'AT_RISK'>('ALL');
   const [sortBy, setSortBy] = useState<'PCT_DESC' | 'PCT_ASC' | 'USN'>('PCT_DESC');
   const [search, setSearch] = useState('');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedStudent, setSelectedStudent] = useState<StudentPerformanceRow | null>(null);
 
   const loadPerformance = useCallback(async () => {
     setLoading(true);
@@ -111,6 +126,16 @@ export function StudentPerformanceView() {
     });
   }, [data, tierFilter, search, sortBy]);
 
+  const atRiskSubjects = selectedStudent
+    ? selectedStudent.subjects.filter((s) => s.total > 0 && s.atRisk)
+    : [];
+  const wellPerformingSubjects = selectedStudent
+    ? selectedStudent.subjects.filter((s) => s.total > 0 && !s.atRisk)
+    : [];
+  const pendingSubjects = selectedStudent
+    ? selectedStudent.subjects.filter((s) => s.total === 0)
+    : [];
+
   return (
     <div className="space-y-5">
       {/* Branch -> Semester -> Section Hierarchical Navigator */}
@@ -120,7 +145,7 @@ export function StudentPerformanceView() {
             Student attendance performance
           </h2>
           <p className="text-xs text-[#6b7487] dark:text-[#7a8296] mt-0.5">
-            Select Branch, Semester, and Section to inspect attendance records ranked by performance
+            Select Branch, Semester, and Section to inspect student profiles, subjects at risk, and well-performing subjects
           </p>
         </div>
 
@@ -275,105 +300,71 @@ export function StudentPerformanceView() {
                   <th className="py-2.5 px-3 font-medium text-right">Present / Total</th>
                   <th className="py-2.5 px-3 font-medium">Attendance</th>
                   <th className="py-2.5 px-3 font-medium">Performance</th>
-                  <th className="py-2.5 pl-3 font-medium text-right">Subjects</th>
+                  <th className="py-2.5 px-3 font-medium text-right">At-risk subjects</th>
+                  <th className="py-2.5 pl-3 font-medium text-right">Profile</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#111827]/5 dark:divide-white/5">
                 {visibleStudents.map((st) => {
-                  const isOpen = expandedId === st.studentId;
+                  const riskCount = st.subjects.filter((s) => s.total > 0 && s.atRisk).length;
                   return (
-                    <React.Fragment key={st.studentId}>
-                      <tr className="hover:bg-[#111827]/[0.02] dark:hover:bg-white/[0.02]">
-                        <td className="py-3 pr-3 font-mono font-medium text-[#2563EB] dark:text-[#3B82F6]">
-                          {st.usn}
-                        </td>
-                        <td className="py-3 px-3 font-medium text-[#111827] dark:text-[#eef0f5]">
-                          {st.fullName}
-                        </td>
-                        <td className="py-3 px-3 font-mono text-[#4b5565] dark:text-[#a3a9b8]">
-                          {st.branch} • Sem {st.semesterNumber} • Sec {st.sectionLetter}
-                        </td>
-                        <td className="py-3 px-3 font-mono tabular-nums text-right text-[#111827] dark:text-[#eef0f5]">
-                          {st.presentClasses} / {st.totalClasses}
-                        </td>
-                        <td className="py-3 px-3 min-w-[140px]">
-                          <div className="flex items-center gap-2">
-                            <div className="flex-1 h-1.5 rounded-full bg-[#eceff4] dark:bg-[#1a1e28] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  st.percentage >= 85
-                                    ? 'bg-[#16a34a] dark:bg-[#4cc38a]'
-                                    : st.percentage >= 75
-                                      ? 'bg-[#2563EB]'
-                                      : 'bg-[#dc2626] dark:bg-[#e5484d]'
-                                }`}
-                                style={{ width: `${Math.min(100, st.percentage)}%` }}
-                              />
-                            </div>
-                            <span className="font-mono tabular-nums font-medium w-11 text-right">
-                              {st.percentage}%
-                            </span>
+                    <tr
+                      key={st.studentId}
+                      className="hover:bg-[#111827]/[0.02] dark:hover:bg-white/[0.02]"
+                    >
+                      <td className="py-3 pr-3 font-mono font-medium text-[#2563EB] dark:text-[#3B82F6]">
+                        {st.usn}
+                      </td>
+                      <td className="py-3 px-3 font-medium text-[#111827] dark:text-[#eef0f5]">
+                        {st.fullName}
+                      </td>
+                      <td className="py-3 px-3 font-mono text-[#4b5565] dark:text-[#a3a9b8]">
+                        {st.branch} • Sem {st.semesterNumber} • Sec {st.sectionLetter}
+                      </td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-right text-[#111827] dark:text-[#eef0f5]">
+                        {st.presentClasses} / {st.totalClasses}
+                      </td>
+                      <td className="py-3 px-3 min-w-[140px]">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-1.5 rounded-full bg-[#eceff4] dark:bg-[#1a1e28] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                st.percentage >= 85
+                                  ? 'bg-[#16a34a] dark:bg-[#4cc38a]'
+                                  : st.percentage >= 75
+                                    ? 'bg-[#2563EB]'
+                                    : 'bg-[#dc2626] dark:bg-[#e5484d]'
+                              }`}
+                              style={{ width: `${Math.min(100, st.percentage)}%` }}
+                            />
                           </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          <StatusChip status={st.performanceTier} />
-                        </td>
-                        <td className="py-3 pl-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setExpandedId(isOpen ? null : st.studentId)}
-                            className="inline-flex items-center gap-1 text-xs text-[#2563EB] dark:text-[#3B82F6] hover:underline"
-                          >
-                            {isOpen ? (
-                              <>
-                                Hide <ChevronDown className="h-3.5 w-3.5" />
-                              </>
-                            ) : (
-                              <>
-                                Details ({st.subjects.length}) <ChevronRight className="h-3.5 w-3.5" />
-                              </>
-                            )}
-                          </button>
-                        </td>
-                      </tr>
-                      {isOpen && (
-                        <tr>
-                          <td colSpan={7} className="bg-[#f5f7fa] dark:bg-[#0b0d14] px-4 py-3">
-                            {st.subjects.length === 0 ? (
-                              <p className="text-xs text-[#6b7487]">
-                                No subject attendance records logged for this student yet.
-                              </p>
-                            ) : (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                                {st.subjects.map((sub) => (
-                                  <div
-                                    key={sub.code}
-                                    className="rounded-lg p-2.5 bg-white dark:bg-[#11141c] border border-[#111827]/10 dark:border-white/10 flex items-center justify-between gap-2"
-                                  >
-                                    <div className="min-w-0">
-                                      <span className="font-mono text-[11px] font-medium text-[#2563EB]">
-                                        {sub.code}
-                                      </span>
-                                      <p className="text-xs text-[#111827] dark:text-[#eef0f5] truncate">
-                                        {sub.name}
-                                      </p>
-                                    </div>
-                                    <div className="text-right shrink-0">
-                                      <p className="font-mono tabular-nums text-xs font-medium">
-                                        {sub.percentage}%
-                                      </p>
-                                      <p className="font-mono tabular-nums text-[10px] text-[#6b7487]">
-                                        {sub.present}/{sub.total}
-                                      </p>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
+                          <span className="font-mono tabular-nums font-medium w-11 text-right">
+                            {st.percentage}%
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <StatusChip status={st.performanceTier} />
+                      </td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-right">
+                        {riskCount > 0 ? (
+                          <span className="text-[#dc2626] dark:text-[#e5484d] font-medium">
+                            {riskCount}
+                          </span>
+                        ) : (
+                          <span className="text-[#6b7487]">0</span>
+                        )}
+                      </td>
+                      <td className="py-3 pl-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStudent(st)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] dark:text-[#3B82F6] hover:underline"
+                        >
+                          <UserIcon className="h-3.5 w-3.5" strokeWidth={1.5} /> View profile
+                        </button>
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>
@@ -381,6 +372,198 @@ export function StudentPerformanceView() {
           </div>
         )}
       </div>
+
+      {/* Complete Student Profile & Subject Performance Modal */}
+      {selectedStudent && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="liquid-glass-elevated rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#111827]/10 dark:border-white/10">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-medium px-2 py-0.5 rounded bg-[#eceff4] dark:bg-[#1a1e28] text-[#2563EB] dark:text-[#3B82F6] border border-[#111827]/10 dark:border-white/10">
+                    {selectedStudent.usn}
+                  </span>
+                  <StatusChip status={selectedStudent.performanceTier} />
+                  <StatusChip status={selectedStudent.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                </div>
+                <h3 className="text-lg font-semibold text-[#111827] dark:text-[#eef0f5] mt-2">
+                  {selectedStudent.fullName}
+                </h3>
+                <p className="text-xs text-[#6b7487] dark:text-[#7a8296]">
+                  {selectedStudent.departmentName || selectedStudent.branch} • {selectedStudent.semesterLabel} • Section {selectedStudent.sectionName} (Batch {selectedStudent.batchYear})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedStudent(null)}
+                aria-label="Close student profile"
+                className="p-1.5 rounded-lg hover:bg-[#111827]/5 dark:hover:bg-white/10 text-[#6b7487]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Complete Student Profile Details */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg p-3 bg-[#f5f7fa] dark:bg-[#0b0d14] border border-[#111827]/10 dark:border-white/10 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#4b5565] dark:text-[#a3a9b8]">
+                  <Mail className="h-3.5 w-3.5 text-[#6b7487]" strokeWidth={1.5} />
+                  <span>{selectedStudent.email}</span>
+                </div>
+                <div className="flex items-center gap-2 text-[#4b5565] dark:text-[#a3a9b8]">
+                  <Phone className="h-3.5 w-3.5 text-[#6b7487]" strokeWidth={1.5} />
+                  <span>{selectedStudent.phone || 'Phone not provided'}</span>
+                </div>
+                <div className="flex items-center gap-2 text-[#4b5565] dark:text-[#a3a9b8]">
+                  <Home className="h-3.5 w-3.5 text-[#6b7487]" strokeWidth={1.5} />
+                  <span>{selectedStudent.accommodation}</span>
+                </div>
+              </div>
+
+              <div className="rounded-lg p-3 bg-[#f5f7fa] dark:bg-[#0b0d14] border border-[#111827]/10 dark:border-white/10 space-y-1.5">
+                <div className="flex items-center justify-between text-[#4b5565] dark:text-[#a3a9b8]">
+                  <span className="flex items-center gap-1.5">
+                    <ScanBarcode className="h-3.5 w-3.5 text-[#6b7487]" strokeWidth={1.5} />
+                    College ID barcode
+                  </span>
+                  <span className="font-mono text-[#111827] dark:text-[#eef0f5]">
+                    {selectedStudent.barcodeToken || 'Unregistered'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#4b5565] dark:text-[#a3a9b8]">
+                  <span className="flex items-center gap-1.5">
+                    <Smartphone className="h-3.5 w-3.5 text-[#6b7487]" strokeWidth={1.5} />
+                    Active devices
+                  </span>
+                  <span className="font-mono tabular-nums text-[#111827] dark:text-[#eef0f5]">
+                    {selectedStudent.activeDevicesCount}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#4b5565] dark:text-[#a3a9b8]">
+                  <span>Overall attendance</span>
+                  <span className="font-mono tabular-nums font-medium text-[#111827] dark:text-[#eef0f5]">
+                    {selectedStudent.percentage}% ({selectedStudent.presentClasses}/{selectedStudent.totalClasses})
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {(selectedStudent.parentEmail || selectedStudent.parentPhone) && (
+              <div className="rounded-lg px-3 py-2 bg-[#f5f7fa] dark:bg-[#0b0d14] border border-[#111827]/10 dark:border-white/10 text-xs text-[#6b7487] flex flex-wrap gap-4">
+                <span>Guardian contact:</span>
+                {selectedStudent.parentEmail && <span className="font-mono">{selectedStudent.parentEmail}</span>}
+                {selectedStudent.parentPhone && <span className="font-mono">{selectedStudent.parentPhone}</span>}
+              </div>
+            )}
+
+            {/* Subjects at Risk */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold text-[#dc2626] dark:text-[#e5484d] flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  Subjects at risk ({atRiskSubjects.length})
+                </h4>
+              </div>
+              {atRiskSubjects.length === 0 ? (
+                <div className="rounded-lg p-3 bg-[#f5f7fa] dark:bg-[#0b0d14] border border-[#111827]/10 dark:border-white/10 text-xs text-[#6b7487]">
+                  No subjects below the required attendance threshold.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {atRiskSubjects.map((sub) => (
+                    <div
+                      key={sub.code}
+                      className="rounded-lg p-3 bg-red-500/5 border border-red-500/25 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono text-[11px] font-medium text-[#dc2626] dark:text-[#e5484d]">
+                          {sub.code}
+                        </span>
+                        <p className="text-xs font-medium text-[#111827] dark:text-[#eef0f5] truncate">
+                          {sub.name}
+                        </p>
+                        <p className="text-[11px] text-[#6b7487]">
+                          Required: {sub.minRequiredPct}%
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono tabular-nums text-sm font-semibold text-[#dc2626] dark:text-[#e5484d]">
+                          {sub.percentage}%
+                        </p>
+                        <p className="font-mono tabular-nums text-[11px] text-[#6b7487]">
+                          {sub.present}/{sub.total}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Well-Performing Subjects */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold text-[#16a34a] dark:text-[#4cc38a] flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                Well-performing subjects ({wellPerformingSubjects.length})
+              </h4>
+              {wellPerformingSubjects.length === 0 ? (
+                <div className="rounded-lg p-3 bg-[#f5f7fa] dark:bg-[#0b0d14] border border-[#111827]/10 dark:border-white/10 text-xs text-[#6b7487]">
+                  No attended subjects above threshold recorded yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {wellPerformingSubjects.map((sub) => (
+                    <div
+                      key={sub.code}
+                      className="rounded-lg p-3 bg-emerald-500/5 border border-emerald-500/20 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono text-[11px] font-medium text-[#16a34a] dark:text-[#4cc38a]">
+                          {sub.code}
+                        </span>
+                        <p className="text-xs font-medium text-[#111827] dark:text-[#eef0f5] truncate">
+                          {sub.name}
+                        </p>
+                        <p className="text-[11px] text-[#6b7487]">
+                          Target: {sub.minRequiredPct}%
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono tabular-nums text-sm font-semibold text-[#16a34a] dark:text-[#4cc38a]">
+                          {sub.percentage}%
+                        </p>
+                        <p className="font-mono tabular-nums text-[11px] text-[#6b7487]">
+                          {sub.present}/{sub.total}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Enrolled Subjects with No Classes Held Yet */}
+            {pendingSubjects.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-medium text-[#6b7487] dark:text-[#7a8296]">
+                  Enrolled subjects with no classes recorded yet ({pendingSubjects.length})
+                </h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {pendingSubjects.map((sub) => (
+                    <span
+                      key={sub.code}
+                      className="px-2 py-1 rounded-md text-[11px] font-mono bg-[#eceff4] dark:bg-[#1a1e28] text-[#4b5565] dark:text-[#a3a9b8] border border-[#111827]/10 dark:border-white/10"
+                    >
+                      {sub.code} — {sub.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

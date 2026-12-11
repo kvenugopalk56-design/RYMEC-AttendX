@@ -129,14 +129,21 @@ router.get(
           ...(semester && !Number.isNaN(semester) ? { section: { semester: { number: semester } } } : {}),
         },
         include: {
-          user: { select: { fullName: true, email: true, isActive: true } },
+          user: { select: { fullName: true, email: true, phone: true, isActive: true } },
           department: { select: { code: true, name: true } },
           section: { include: { semester: { select: { number: true, label: true } } } },
+          devices: { where: { status: DeviceStatus.ACTIVE }, select: { id: true } },
+          enrollments: {
+            where: { isActive: true },
+            include: {
+              subject: { select: { id: true, code: true, name: true, minAttendancePct: true } },
+            },
+          },
           attendanceRecords: {
             include: {
               session: {
                 include: {
-                  subject: { select: { id: true, code: true, name: true } },
+                  subject: { select: { id: true, code: true, name: true, minAttendancePct: true } },
                 },
               },
             },
@@ -164,10 +171,28 @@ router.get(
           else performanceTier = 'AT_RISK';
         }
 
-        const subjectMap = new Map<string, { code: string; name: string; present: number; total: number }>();
+        const subjectMap = new Map<
+          string,
+          { code: string; name: string; minRequiredPct: number; present: number; total: number }
+        >();
+        for (const en of st.enrollments) {
+          subjectMap.set(en.subject.id, {
+            code: en.subject.code,
+            name: en.subject.name,
+            minRequiredPct: en.subject.minAttendancePct ?? 75,
+            present: 0,
+            total: 0,
+          });
+        }
         for (const rec of st.attendanceRecords) {
           const subj = rec.session.subject;
-          const entry = subjectMap.get(subj.id) ?? { code: subj.code, name: subj.name, present: 0, total: 0 };
+          const entry = subjectMap.get(subj.id) ?? {
+            code: subj.code,
+            name: subj.name,
+            minRequiredPct: subj.minAttendancePct ?? 75,
+            present: 0,
+            total: 0,
+          };
           entry.total += 1;
           if (rec.status === AttendanceStatus.PRESENT || rec.status === AttendanceStatus.EXCUSED) {
             entry.present += 1;
@@ -175,22 +200,35 @@ router.get(
           subjectMap.set(subj.id, entry);
         }
 
-        const subjects = Array.from(subjectMap.values()).map((sub) => ({
-          ...sub,
-          percentage: sub.total > 0 ? Number(((sub.present / sub.total) * 100).toFixed(1)) : 100,
-        }));
+        const subjects = Array.from(subjectMap.values()).map((sub) => {
+          const pct = sub.total > 0 ? Number(((sub.present / sub.total) * 100).toFixed(1)) : 100;
+          const atRisk = sub.total > 0 && pct < sub.minRequiredPct;
+          return {
+            ...sub,
+            percentage: pct,
+            atRisk,
+          };
+        });
 
         return {
           studentId: st.id,
           usn: st.usn,
           fullName: st.user.fullName,
           email: st.user.email,
+          phone: st.user.phone,
           isActive: st.user.isActive,
           branch: st.department.code,
+          departmentName: st.department.name,
           semesterNumber: st.section.semester.number,
           semesterLabel: st.section.semester.label,
           sectionName: st.section.name,
           sectionLetter: st.section.name.slice(-1),
+          batchYear: st.batchYear,
+          accommodation: st.accommodation || 'Day Scholar',
+          barcodeToken: st.barcodeToken,
+          parentEmail: st.parentEmail,
+          parentPhone: st.parentPhone,
+          activeDevicesCount: st.devices.length,
           totalClasses: total,
           presentClasses: present,
           absentClasses: absent,
