@@ -1,0 +1,386 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Search,
+  Users,
+  CheckCircle2,
+  AlertTriangle,
+  TrendingUp,
+} from 'lucide-react';
+import { apiRequest, ApiError } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { ClayMetricCard } from '../ui/ClayMetricCard';
+import { StatusChip } from '../ui/StatusChip';
+
+interface SubjectPerformance {
+  code: string;
+  name: string;
+  present: number;
+  total: number;
+  percentage: number;
+}
+
+interface StudentPerformanceRow {
+  studentId: string;
+  usn: string;
+  fullName: string;
+  email: string;
+  isActive: boolean;
+  branch: string;
+  semesterNumber: number;
+  semesterLabel: string;
+  sectionName: string;
+  sectionLetter: string;
+  totalClasses: number;
+  presentClasses: number;
+  absentClasses: number;
+  percentage: number;
+  performanceTier: 'EXCELLENT' | 'ON_TRACK' | 'AT_RISK' | 'NO_CLASSES';
+  subjects: SubjectPerformance[];
+}
+
+interface PerformancePayload {
+  summary: {
+    totalStudents: number;
+    excellentCount: number;
+    onTrackCount: number;
+    atRiskCount: number;
+  };
+  students: StudentPerformanceRow[];
+}
+
+const BRANCHES = ['ALL', 'CSE', 'ISE', 'DS', 'CYBER', 'ECE', 'EEE', 'MECH', 'CIVIL'];
+const SEMESTERS = ['ALL', '1', '2', '3', '4', '5', '6', '7', '8'];
+const SECTIONS = ['ALL', 'A', 'B', 'C', 'D'];
+
+export function StudentPerformanceView() {
+  const { pushToast } = useAuth();
+  const [data, setData] = useState<PerformancePayload | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [branch, setBranch] = useState('ALL');
+  const [semester, setSemester] = useState('ALL');
+  const [section, setSection] = useState('ALL');
+  const [tierFilter, setTierFilter] = useState<'ALL' | 'EXCELLENT' | 'ON_TRACK' | 'AT_RISK'>('ALL');
+  const [sortBy, setSortBy] = useState<'PCT_DESC' | 'PCT_ASC' | 'USN'>('PCT_DESC');
+  const [search, setSearch] = useState('');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const loadPerformance = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (branch !== 'ALL') params.set('branch', branch);
+      if (semester !== 'ALL') params.set('semester', semester);
+      if (section !== 'ALL') params.set('section', section);
+      const res = await apiRequest<PerformancePayload>(
+        `/api/sessions/student-performance?${params.toString()}`
+      );
+      setData(res);
+    } catch (err) {
+      pushToast({
+        title: 'Failed to load student performance',
+        message: err instanceof ApiError ? err.message : 'Server error',
+        variant: 'error',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [branch, semester, section]);
+
+  useEffect(() => {
+    loadPerformance();
+  }, [loadPerformance]);
+
+  const visibleStudents = useMemo(() => {
+    if (!data) return [];
+    const q = search.trim().toLowerCase();
+    const list = data.students.filter((st) => {
+      if (tierFilter !== 'ALL' && st.performanceTier !== tierFilter) return false;
+      if (q && !st.usn.toLowerCase().includes(q) && !st.fullName.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'PCT_DESC') return b.percentage - a.percentage || a.usn.localeCompare(b.usn);
+      if (sortBy === 'PCT_ASC') return a.percentage - b.percentage || a.usn.localeCompare(b.usn);
+      return a.usn.localeCompare(b.usn);
+    });
+  }, [data, tierFilter, search, sortBy]);
+
+  return (
+    <div className="space-y-5">
+      {/* Branch -> Semester -> Section Hierarchical Navigator */}
+      <div className="liquid-glass rounded-xl p-5 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-[#111827] dark:text-[#eef0f5]">
+            Student attendance performance
+          </h2>
+          <p className="text-xs text-[#6b7487] dark:text-[#7a8296] mt-0.5">
+            Select Branch, Semester, and Section to inspect attendance records ranked by performance
+          </p>
+        </div>
+
+        {/* Step 1: Branch */}
+        <div className="space-y-1.5">
+          <span className="text-xs font-medium text-[#4b5565] dark:text-[#a3a9b8]">Branch</span>
+          <div className="flex flex-wrap gap-1.5">
+            {BRANCHES.map((b) => (
+              <button
+                key={b}
+                type="button"
+                onClick={() => setBranch(b)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-colors ${
+                  branch === b
+                    ? 'bg-[#2563EB] text-white font-medium'
+                    : 'bg-[#eceff4] dark:bg-[#1a1e28] text-[#4b5565] dark:text-[#a3a9b8] border border-[#111827]/10 dark:border-white/10 hover:text-[#111827] dark:hover:text-[#eef0f5]'
+                }`}
+              >
+                {b === 'ALL' ? 'All branches' : b}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Step 2 & 3: Semester + Section */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1 border-t border-[#111827]/10 dark:border-white/10">
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-[#4b5565] dark:text-[#a3a9b8]">Semester</span>
+            <div className="flex flex-wrap gap-1.5">
+              {SEMESTERS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSemester(s)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-mono transition-colors ${
+                    semester === s
+                      ? 'bg-[#2563EB] text-white font-medium'
+                      : 'bg-[#eceff4] dark:bg-[#1a1e28] text-[#4b5565] dark:text-[#a3a9b8] border border-[#111827]/10 dark:border-white/10'
+                  }`}
+                >
+                  {s === 'ALL' ? 'All sems' : `Sem ${s}`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-[#4b5565] dark:text-[#a3a9b8]">Section</span>
+            <div className="flex flex-wrap gap-1.5">
+              {SECTIONS.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setSection(sec)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-colors ${
+                    section === sec
+                      ? 'bg-[#2563EB] text-white font-medium'
+                      : 'bg-[#eceff4] dark:bg-[#1a1e28] text-[#4b5565] dark:text-[#a3a9b8] border border-[#111827]/10 dark:border-white/10'
+                  }`}
+                >
+                  {sec === 'ALL' ? 'All sections' : `Sec ${sec}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Summary Strip */}
+      {data && (
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+          <ClayMetricCard
+            label="Students in scope"
+            value={data.summary.totalStudents}
+            icon={Users}
+          />
+          <ClayMetricCard
+            label="Excellent (≥ 85%)"
+            value={data.summary.excellentCount}
+            icon={TrendingUp}
+          />
+          <ClayMetricCard
+            label="On track (75–84%)"
+            value={data.summary.onTrackCount}
+            icon={CheckCircle2}
+          />
+          <ClayMetricCard
+            label="At risk (< 75%)"
+            value={data.summary.atRiskCount}
+            icon={AlertTriangle}
+          />
+        </div>
+      )}
+
+      {/* Performance Ledger Table */}
+      <div className="liquid-glass rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-[#6b7487] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search USN or name"
+                className="neu-input pl-8 py-1.5 text-xs w-52"
+              />
+            </div>
+
+            <select
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value as typeof tierFilter)}
+              className="neu-input py-1.5 px-2.5 text-xs"
+            >
+              <option value="ALL">All performance tiers</option>
+              <option value="EXCELLENT">Excellent (≥ 85%)</option>
+              <option value="ON_TRACK">On track (75–84%)</option>
+              <option value="AT_RISK">At risk (&lt; 75%)</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-[#6b7487] dark:text-[#7a8296]">Sort</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              className="neu-input py-1.5 px-2.5 text-xs"
+            >
+              <option value="PCT_DESC">Highest attendance %</option>
+              <option value="PCT_ASC">Lowest attendance %</option>
+              <option value="USN">USN (A–Z)</option>
+            </select>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="py-10 text-center text-xs text-[#6b7487]">
+            Loading student attendance performance...
+          </div>
+        ) : visibleStudents.length === 0 ? (
+          <div className="py-10 text-center text-xs text-[#6b7487] border border-dashed border-[#111827]/15 dark:border-white/10 rounded-lg">
+            No students match this Branch, Semester, Section, and performance filter.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#111827]/10 dark:border-white/10 text-[#6b7487] dark:text-[#7a8296]">
+                  <th className="py-2.5 pr-3 font-medium">USN</th>
+                  <th className="py-2.5 px-3 font-medium">Student</th>
+                  <th className="py-2.5 px-3 font-medium">Branch / Sem / Sec</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Present / Total</th>
+                  <th className="py-2.5 px-3 font-medium">Attendance</th>
+                  <th className="py-2.5 px-3 font-medium">Performance</th>
+                  <th className="py-2.5 pl-3 font-medium text-right">Subjects</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#111827]/5 dark:divide-white/5">
+                {visibleStudents.map((st) => {
+                  const isOpen = expandedId === st.studentId;
+                  return (
+                    <React.Fragment key={st.studentId}>
+                      <tr className="hover:bg-[#111827]/[0.02] dark:hover:bg-white/[0.02]">
+                        <td className="py-3 pr-3 font-mono font-medium text-[#2563EB] dark:text-[#3B82F6]">
+                          {st.usn}
+                        </td>
+                        <td className="py-3 px-3 font-medium text-[#111827] dark:text-[#eef0f5]">
+                          {st.fullName}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[#4b5565] dark:text-[#a3a9b8]">
+                          {st.branch} • Sem {st.semesterNumber} • Sec {st.sectionLetter}
+                        </td>
+                        <td className="py-3 px-3 font-mono tabular-nums text-right text-[#111827] dark:text-[#eef0f5]">
+                          {st.presentClasses} / {st.totalClasses}
+                        </td>
+                        <td className="py-3 px-3 min-w-[140px]">
+                          <div className="flex items-center gap-2">
+                            <div className="flex-1 h-1.5 rounded-full bg-[#eceff4] dark:bg-[#1a1e28] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  st.percentage >= 85
+                                    ? 'bg-[#16a34a] dark:bg-[#4cc38a]'
+                                    : st.percentage >= 75
+                                      ? 'bg-[#2563EB]'
+                                      : 'bg-[#dc2626] dark:bg-[#e5484d]'
+                                }`}
+                                style={{ width: `${Math.min(100, st.percentage)}%` }}
+                              />
+                            </div>
+                            <span className="font-mono tabular-nums font-medium w-11 text-right">
+                              {st.percentage}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <StatusChip status={st.performanceTier} />
+                        </td>
+                        <td className="py-3 pl-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedId(isOpen ? null : st.studentId)}
+                            className="inline-flex items-center gap-1 text-xs text-[#2563EB] dark:text-[#3B82F6] hover:underline"
+                          >
+                            {isOpen ? (
+                              <>
+                                Hide <ChevronDown className="h-3.5 w-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                Details ({st.subjects.length}) <ChevronRight className="h-3.5 w-3.5" />
+                              </>
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr>
+                          <td colSpan={7} className="bg-[#f5f7fa] dark:bg-[#0b0d14] px-4 py-3">
+                            {st.subjects.length === 0 ? (
+                              <p className="text-xs text-[#6b7487]">
+                                No subject attendance records logged for this student yet.
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                {st.subjects.map((sub) => (
+                                  <div
+                                    key={sub.code}
+                                    className="rounded-lg p-2.5 bg-white dark:bg-[#11141c] border border-[#111827]/10 dark:border-white/10 flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-mono text-[11px] font-medium text-[#2563EB]">
+                                        {sub.code}
+                                      </span>
+                                      <p className="text-xs text-[#111827] dark:text-[#eef0f5] truncate">
+                                        {sub.name}
+                                      </p>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                      <p className="font-mono tabular-nums text-xs font-medium">
+                                        {sub.percentage}%
+                                      </p>
+                                      <p className="font-mono tabular-nums text-[10px] text-[#6b7487]">
+                                        {sub.present}/{sub.total}
+                                      </p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

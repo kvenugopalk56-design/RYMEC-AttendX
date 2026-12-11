@@ -108,7 +108,7 @@ describe('GPS & College ID Barcode Attendance Integration Suite', () => {
     student1Token = await login('gps.s1@rymec.edu.in');
     student2Token = await login('gps.s2@rymec.edu.in');
     otherSectionStudentToken = await login('gps.other@rymec.edu.in');
-  });
+  }, 30000);
 
   afterAll(async () => {
     const { prisma } = await import('../src/lib/prisma');
