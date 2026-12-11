@@ -408,7 +408,7 @@ router.post(
         (hasTeacherGps ? 100 : resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30);
       const effectiveTeacherRadius =
         hasTeacherGps && body.gpsAccuracy && body.gpsAccuracy > requestedRadius
-          ? Math.min(Math.round(body.gpsAccuracy), 250)
+          ? Math.max(requestedRadius, Math.min(Math.round(body.gpsAccuracy), 5000))
           : requestedRadius;
 
       const session = await prisma.classSession.create({
@@ -1113,7 +1113,7 @@ router.post(
         session.gpsLongitude
       );
       const allowedRadius = session.gpsRadiusMeters ?? 30;
-      const effectiveRadius = allowedRadius + Math.min(body.accuracy * 0.5, 15);
+      const effectiveRadius = allowedRadius + body.accuracy;
 
       if (distanceMeters > effectiveRadius) {
         await prisma.verificationLog.create({
