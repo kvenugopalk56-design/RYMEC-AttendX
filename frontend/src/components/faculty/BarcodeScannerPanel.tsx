@@ -317,7 +317,7 @@ export function BarcodeScannerPanel({
             <StatusChip status="BARCODE_SCAN" />
             <StatusChip status={session.status} />
           </div>
-          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1">
+          <h3 className="text-lg font-semibold text-[#111827] dark:text-[#eef0f5] mt-1">
             {session.subject.name}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -456,10 +456,10 @@ export function BarcodeScannerPanel({
 
           {lastSuccess && (
             <div className="rounded-2xl p-4 bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-300">
-                <CheckCircle2 className="h-5 w-5 shrink-0" />
-                <span className="text-xs font-extrabold tracking-wide">
-                  STUDENT IDENTIFIED SUCCESSFULLY
+              <div className="flex items-center gap-2 text-[#16a34a] dark:text-[#4cc38a]">
+                <CheckCircle2 className="h-5 w-5 shrink-0" strokeWidth={1.75} />
+                <span className="text-xs font-semibold">
+                  Student identified
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
@@ -538,13 +538,13 @@ export function BarcodeScannerPanel({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 uppercase text-[10px]">
-                <th className="py-2.5 pr-3">USN</th>
-                <th className="py-2.5 px-3">Student</th>
-                <th className="py-2.5 px-3">Registered Barcode</th>
-                <th className="py-2.5 px-3">Method</th>
-                <th className="py-2.5 px-3">Marked At</th>
-                <th className="py-2.5 pl-3 text-right">Status</th>
+              <tr className="border-b border-[#111827]/10 dark:border-white/10 text-[#6b7487] dark:text-[#7a8296] text-xs">
+                <th className="py-2.5 pr-3 font-medium">USN</th>
+                <th className="py-2.5 px-3 font-medium">Student</th>
+                <th className="py-2.5 px-3 font-medium">Registered barcode</th>
+                <th className="py-2.5 px-3 font-medium">Method</th>
+                <th className="py-2.5 px-3 font-medium">Marked at</th>
+                <th className="py-2.5 pl-3 font-medium text-right">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/50 dark:divide-white/5">

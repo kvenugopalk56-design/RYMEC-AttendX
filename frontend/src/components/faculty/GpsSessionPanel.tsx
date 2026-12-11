@@ -113,7 +113,7 @@ export function GpsSessionPanel({
             <StatusChip status="GPS" />
             <StatusChip status={session.status} />
           </div>
-          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1">
+          <h3 className="text-lg font-semibold text-[#111827] dark:text-[#eef0f5] mt-1">
             {session.subject.name}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-3 mt-0.5">
@@ -157,19 +157,19 @@ export function GpsSessionPanel({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="clay-card p-4">
-          <span className="text-xs text-slate-500 font-semibold">Total Enrolled</span>
-          <p className="text-2xl font-extrabold font-mono mt-1">{roster.length}</p>
+          <span className="text-xs text-[#6b7487] dark:text-[#7a8296] font-medium">Total enrolled</span>
+          <p className="text-2xl font-medium font-mono tabular-nums mt-1">{roster.length}</p>
         </div>
         <div className="clay-card p-4">
-          <span className="text-xs text-slate-500 font-semibold">Auto-Marked PRESENT</span>
-          <p className="text-2xl font-extrabold font-mono text-emerald-500 mt-1">
+          <span className="text-xs text-[#6b7487] dark:text-[#7a8296] font-medium">Auto-marked present</span>
+          <p className="text-2xl font-medium font-mono tabular-nums text-[#16a34a] dark:text-[#4cc38a] mt-1">
             {presentStudents.length}
           </p>
         </div>
         <div className="clay-card p-4">
-          <span className="text-xs text-slate-500 font-semibold">Processing Mode</span>
-          <p className="text-sm font-bold text-emerald-500 mt-2 flex items-center gap-1.5">
-            <CheckCircle2 className="h-4 w-4" /> Automatic (No Approval Needed)
+          <span className="text-xs text-[#6b7487] dark:text-[#7a8296] font-medium">Processing mode</span>
+          <p className="text-sm font-medium text-[#16a34a] dark:text-[#4cc38a] mt-2 flex items-center gap-1.5">
+            <CheckCircle2 className="h-4 w-4" strokeWidth={1.5} /> Automatic (no approval needed)
           </p>
         </div>
       </div>

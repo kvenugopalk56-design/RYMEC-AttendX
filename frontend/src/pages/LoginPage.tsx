@@ -13,7 +13,6 @@ import {
   ArrowRight,
   Sun,
   Moon,
-  Sparkles,
   KeyRound,
   RefreshCw,
   ArrowLeft,
@@ -417,11 +416,7 @@ export function LoginPage() {
 
   return (
     <div className="min-h-screen relative flex items-center justify-center p-4 sm:p-8 overflow-hidden">
-      {/* Ambient Blobmorphism */}
-      <div className="fixed inset-0 -z-10 pointer-events-none">
-        <div className="absolute -top-32 left-10 h-96 w-96 rounded-full bg-blue-600/20 blur-[120px]" />
-        <div className="absolute bottom-0 right-10 h-96 w-96 rounded-full bg-violet-600/20 blur-[120px]" />
-      </div>
+      <div className="fixed inset-0 -z-10 pointer-events-none" />
 
       <button
         type="button"
@@ -440,17 +435,16 @@ export function LoginPage() {
           transition={{ duration: 0.3 }}
           className="liquid-glass-elevated rounded-3xl p-6 sm:p-8 flex flex-col justify-between shadow-2xl"
         >
-          {/* Header Brand */}
           <div className="flex items-center justify-center gap-3 mb-5">
-            <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/30">
-              <Shield className="h-5 w-5" />
+            <div className="h-9 w-9 rounded-lg bg-[#2563EB] flex items-center justify-center text-white">
+              <Shield className="h-4 w-4" strokeWidth={1.75} />
             </div>
             <div>
-              <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                RYMEC <span className="text-blue-500">AttendX</span>
+              <h1 className="text-xl font-semibold tracking-tight text-[#111827] dark:text-[#eef0f5]">
+                RYMEC AttendX
               </h1>
-              <p className="text-[10px] font-mono uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                Ballari • Smart Campus Attendance
+              <p className="text-xs font-mono text-[#6b7487] dark:text-[#7a8296]">
+                Ballari • Campus Attendance
               </p>
             </div>
           </div>
@@ -516,7 +510,7 @@ export function LoginPage() {
                   {/* SIGN IN FORM */}
                   {mode === 'SIGN_IN' ? (
                     <div>
-                      <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                      <h2 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5]">
                         Login to AttendX
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -601,7 +595,7 @@ export function LoginPage() {
                         <button
                           type="submit"
                           disabled={submitting || !loginEmail || !loginPassword}
-                          className="neu-btn w-full py-3.5 mt-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-xl shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                          className="neu-btn w-full py-3.5 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {submitting ? (
                             <>
@@ -618,7 +612,7 @@ export function LoginPage() {
                   ) : mode === 'REGISTER' ? (
                     /* STUDENT REGISTRATION FORM */
                     <div>
-                      <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                      <h2 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5]">
                         Student Registration
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -863,7 +857,7 @@ export function LoginPage() {
                         <button
                           type="submit"
                           disabled={submitting || !regName || !regUsn || !regEmail || !regPassword}
-                          className="neu-btn w-full py-3 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xl shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                          className="neu-btn w-full py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {submitting ? (
                             <>
@@ -880,7 +874,7 @@ export function LoginPage() {
                   ) : (
                     /* SEPARATE FACULTY REGISTRATION FORM */
                     <div>
-                      <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                      <h2 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5]">
                         Faculty Registration
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -1098,7 +1092,7 @@ export function LoginPage() {
                         <button
                           type="submit"
                           disabled={submitting || !facName || !facEmployeeCode || !facEmail || !facPassword}
-                          className="neu-btn w-full py-3 bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xl shadow-violet-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                          className="neu-btn w-full py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {submitting ? (
                             <>
@@ -1176,7 +1170,7 @@ export function LoginPage() {
                     <Lock className="h-6 w-6" />
                   </div>
 
-                  <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                  <h2 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5]">
                     Forgot Password
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
@@ -1213,7 +1207,7 @@ export function LoginPage() {
                     <button
                       type="submit"
                       disabled={submitting || !forgotEmail.trim()}
-                      className="neu-btn w-full py-3.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-xl shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                      className="neu-btn w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {submitting ? (
                         <>
@@ -1249,7 +1243,7 @@ export function LoginPage() {
                     <ArrowLeft className="h-3.5 w-3.5" /> Change Email
                   </button>
 
-                  <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                  <h2 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5]">
                     Reset Password
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
@@ -1339,7 +1333,7 @@ export function LoginPage() {
                     <button
                       type="submit"
                       disabled={submitting || otpDigits.some((d) => !d) || !newPassword || !confirmNewPassword}
-                      className="neu-btn w-full py-3.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-xl shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                      className="neu-btn w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {submitting ? (
                         <>
@@ -1391,7 +1385,7 @@ export function LoginPage() {
                     <KeyRound className="h-6 w-6" />
                   </div>
 
-                  <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                  <h2 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5]">
                     {mode === 'REGISTER' ? 'Verify Registration' : '2-Step Verification'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
@@ -1438,7 +1432,7 @@ export function LoginPage() {
                     <button
                       type="submit"
                       disabled={verifyingOtp || otpDigits.some((d) => !d)}
-                      className="neu-btn w-full py-3.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-xl shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                      className="neu-btn w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {verifyingOtp ? (
                         <>

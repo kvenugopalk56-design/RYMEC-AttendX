@@ -267,24 +267,23 @@ export function StudentDashboard() {
         </div>
       ) : (
         <div className="space-y-5">
-          {/* Welcome Banner */}
-          <div className="liquid-glass rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="liquid-glass rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-500/15 text-blue-600 dark:text-blue-300 border border-blue-500/25">
+                <span className="font-mono text-xs font-medium px-2 py-0.5 rounded-md bg-[#eceff4] dark:bg-[#1a1e28] text-[#2563EB] dark:text-[#3B82F6] border border-[#111827]/10 dark:border-white/10">
                   {data.profile.usn}
                 </span>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-medium text-[#4b5565] dark:text-[#a3a9b8]">
                   {data.profile.department.code} • {data.profile.section.name} •{' '}
                   {data.profile.section.semester.label}
                 </span>
               </div>
-              <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white mt-2">
-                Welcome back, {data.profile.fullName}
+              <h1 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5] mt-2">
+                {data.profile.fullName}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Registered Device:{' '}
-                <span className="font-mono text-emerald-500">
+              <p className="text-xs text-[#6b7487] dark:text-[#7a8296] mt-0.5">
+                Registered device:{' '}
+                <span className="font-mono text-[#16a34a] dark:text-[#4cc38a]">
                   {getClientDeviceFingerprint(data.profile.usn)}
                 </span>
               </p>
@@ -295,20 +294,20 @@ export function StudentDashboard() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('gps')}
-                  className="neu-btn px-5 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs flex items-center gap-2 shadow-lg"
+                  className="neu-btn px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs flex items-center gap-2"
                 >
-                  <MapPin className="h-4 w-4" />
-                  {activeGpsCount} GPS Attendance Active — Mark Now
+                  <MapPin className="h-4 w-4" strokeWidth={1.5} />
+                  <span className="tabular-nums">{activeGpsCount}</span> GPS attendance active
                 </button>
               )}
               {openCodeCount > 0 && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('submit')}
-                  className="neu-btn px-5 py-3 bg-gradient-to-r from-blue-600 to-cyan-600 text-white text-xs flex items-center gap-2 shadow-lg animate-pulse"
+                  className="neu-btn px-4 py-2 bg-[#eceff4] dark:bg-[#1a1e28] border border-[#111827]/10 dark:border-white/10 text-[#111827] dark:text-[#eef0f5] text-xs flex items-center gap-2"
                 >
-                  <KeyRound className="h-4 w-4" />
-                  {openCodeCount} Active Code Window Open — Submit Now
+                  <KeyRound className="h-4 w-4 text-[#2563EB]" strokeWidth={1.5} />
+                  <span className="tabular-nums">{openCodeCount}</span> code window open
                 </button>
               )}
             </div>
@@ -351,8 +350,8 @@ export function StudentDashboard() {
               {/* Quick Active Sessions */}
               {data.sessions.length > 0 && (
                 <div className="space-y-3">
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
-                    Active & Today&apos;s Class Sessions
+                  <h2 className="text-sm font-medium text-[#4b5565] dark:text-[#a3a9b8]">
+                    Active and today&apos;s class sessions
                   </h2>
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {data.sessions.map((s) => {
@@ -536,11 +535,11 @@ export function StudentDashboard() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 uppercase text-[10px]">
-                          <th className="py-2 pr-3">Subject</th>
-                          <th className="py-2 px-3">Method</th>
-                          <th className="py-2 px-3">Marked At</th>
-                          <th className="py-2 pl-3 text-right">Status</th>
+                        <tr className="border-b border-[#111827]/10 dark:border-white/10 text-[#6b7487] dark:text-[#7a8296] text-xs">
+                          <th className="py-2 pr-3 font-medium">Subject</th>
+                          <th className="py-2 px-3 font-medium">Method</th>
+                          <th className="py-2 px-3 font-medium">Marked at</th>
+                          <th className="py-2 pl-3 font-medium text-right">Status</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200/50 dark:divide-white/5">

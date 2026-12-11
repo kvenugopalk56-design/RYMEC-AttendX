@@ -11,6 +11,7 @@ import {
   X,
   CheckCheck,
   User as UserIcon,
+  LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -19,7 +20,7 @@ import { ProfileModal } from '../profile/ProfileModal';
 export interface NavTab {
   id: string;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: LucideIcon;
   badge?: number;
 }
 
@@ -56,53 +57,44 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
 
   return (
     <div className="min-h-screen relative overflow-x-hidden">
-      {/* Subtle Blobmorphism Ambient Layer */}
-      <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
-        <div className="absolute -top-32 -left-32 h-[440px] w-[440px] rounded-full bg-blue-600/15 dark:bg-blue-600/20 blur-[120px]" />
-        <div className="absolute top-1/3 -right-32 h-[420px] w-[420px] rounded-full bg-violet-600/12 dark:bg-violet-600/18 blur-[120px]" />
-        <div className="absolute -bottom-32 left-1/3 h-[360px] w-[360px] rounded-full bg-cyan-500/10 dark:bg-cyan-500/12 blur-[120px]" />
-      </div>
-
-      {/* Liquid Glass Top Navbar */}
-      <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3">
-        <div className="liquid-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-40 px-4 sm:px-6 pt-3">
+        <div className="liquid-glass rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 max-w-[1600px] mx-auto">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl hover:bg-slate-900/5 dark:hover:bg-white/10"
+              className="lg:hidden p-2 rounded-lg hover:bg-[#111827]/5 dark:hover:bg-white/10"
               aria-label="Open navigation"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4" strokeWidth={1.5} />
             </button>
-            <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/25">
-              <Shield className="h-5 w-5" />
+            <div className="h-9 w-9 rounded-lg bg-[#2563EB] flex items-center justify-center text-white shrink-0">
+              <Shield className="h-4 w-4" strokeWidth={1.75} />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold tracking-tight text-base sm:text-lg text-slate-900 dark:text-white">
-                  RYMEC <span className="text-blue-500">AttendX</span>
+                <span className="font-semibold tracking-tight text-base text-[#111827] dark:text-[#eef0f5]">
+                  RYMEC AttendX
                 </span>
-                <span className="hidden sm:inline-block font-mono text-[10px] px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-600 dark:text-blue-300 border border-blue-500/25 uppercase">
-                  {user?.role.replace('_', ' ')}
+                <span className="hidden sm:inline-block font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#eceff4] dark:bg-[#1a1e28] text-[#4b5565] dark:text-[#a3a9b8] border border-[#111827]/10 dark:border-white/10">
+                  {user?.role === 'DEPT_ADMIN' ? 'Dept Admin' : user?.role ? user.role.charAt(0) + user.role.slice(1).toLowerCase() : ''}
                 </span>
               </div>
-              <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400">
-                Smart Campus Attendance & Integrity Platform
+              <p className="hidden sm:block text-xs text-[#6b7487] dark:text-[#7a8296]">
+                Campus attendance &amp; integrity register
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <div
-              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ${
-                socketConnected
-                  ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30'
-                  : 'bg-blue-500/10 text-blue-500 border-blue-500/30'
-              }`}
-            >
-              {socketConnected ? <Wifi className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
-              {socketConnected ? 'CLOUD SYNC' : 'ONLINE'}
+            <div className="hidden md:flex items-center gap-1.5 px-2 py-1 text-xs font-mono text-[#4b5565] dark:text-[#a3a9b8]">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  socketConnected ? 'bg-[#16a34a] dark:bg-[#4cc38a]' : 'bg-[#2563EB]'
+                }`}
+              />
+              {socketConnected ? 'Live sync' : 'Connected'}
             </div>
 
             <button
@@ -138,8 +130,8 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
                     className="absolute right-0 mt-2 w-80 sm:w-96 liquid-glass-elevated rounded-2xl p-4 z-50"
                   >
                     <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-200/70 dark:border-white/10">
-                      <span className="text-xs font-bold uppercase tracking-wider">
-                        Notification Center
+                      <span className="text-xs font-medium text-[#111827] dark:text-[#eef0f5]">
+                        Notifications
                       </span>
                       <button
                         type="button"
@@ -193,15 +185,15 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
                     className="h-8 w-8 rounded-xl object-cover border border-blue-500/40"
                   />
                 ) : (
-                  <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-blue-600 to-violet-600 flex items-center justify-center text-white text-xs font-bold">
-                    {initials || <UserIcon className="h-4 w-4" />}
+                  <div className="h-8 w-8 rounded-lg bg-[#eceff4] dark:bg-[#1a1e28] border border-[#111827]/10 dark:border-white/10 flex items-center justify-center text-[#111827] dark:text-[#eef0f5] text-xs font-medium">
+                    {initials || <UserIcon className="h-4 w-4" strokeWidth={1.5} />}
                   </div>
                 )}
                 <div className="hidden sm:block text-right">
-                  <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                  <p className="text-xs font-medium text-[#111827] dark:text-[#eef0f5] leading-tight">
                     {user?.fullName}
                   </p>
-                  <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                  <p className="font-mono text-[11px] text-[#6b7487] dark:text-[#7a8296]">
                     {user?.student?.usn || user?.faculty?.employeeCode || user?.email}
                   </p>
                 </div>
@@ -220,10 +212,10 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
       </header>
 
       {/* Main Layout */}
-      <div className="px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-5 max-w-[1600px] mx-auto">
-        {/* Desktop Floating Glass Sidebar */}
+      <div className="px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-5 max-w-[1600px] mx-auto">
+        {/* Desktop Sidebar */}
         <aside className="hidden lg:block">
-          <div className="liquid-glass rounded-2xl p-3 sticky top-24 space-y-1.5">
+          <div className="liquid-glass rounded-xl p-2 sticky top-20 space-y-1">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = tab.id === activeTab;
@@ -232,22 +224,23 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
                   key={tab.id}
                   type="button"
                   onClick={() => onTabChange(tab.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors duration-150 ${
                     active
-                      ? 'bg-gradient-to-r from-blue-600 to-violet-600 text-white shadow-lg shadow-blue-500/20'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/5'
+                      ? 'bg-[#eceff4] dark:bg-[#1a1e28] text-[#111827] dark:text-[#eef0f5] border border-[#111827]/10 dark:border-white/10'
+                      : 'text-[#4b5565] dark:text-[#a3a9b8] hover:bg-[#111827]/5 dark:hover:bg-white/5 border border-transparent'
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4" />
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? 'text-[#2563EB] dark:text-[#3B82F6]' : 'text-[#6b7487] dark:text-[#7a8296]'
+                      }`}
+                      strokeWidth={1.5}
+                    />
                     {tab.label}
                   </span>
                   {tab.badge !== undefined && tab.badge > 0 && (
-                    <span
-                      className={`font-mono text-[11px] px-1.5 py-0.5 rounded-md ${
-                        active ? 'bg-white/20 text-white' : 'bg-rose-500/15 text-rose-500'
-                      }`}
-                    >
+                    <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-[#111827]/5 dark:bg-white/10 text-[#4b5565] dark:text-[#a3a9b8]">
                       {tab.badge}
                     </span>
                   )}
@@ -274,12 +267,12 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
               >
                 <div>
                   <div className="flex items-center justify-between mb-4">
-                    <span className="font-extrabold text-base">RYMEC AttendX</span>
+                    <span className="font-semibold text-base">RYMEC AttendX</span>
                     <button type="button" onClick={() => setMobileMenuOpen(false)}>
                       <X className="h-5 w-5" />
                     </button>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     {tabs.map((tab) => {
                       const Icon = tab.icon;
                       const active = tab.id === activeTab;
@@ -291,14 +284,14 @@ export function AppShell({ tabs, activeTab, onTabChange, children }: AppShellPro
                             onTabChange(tab.id);
                             setMobileMenuOpen(false);
                           }}
-                          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold ${
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium ${
                             active
-                              ? 'bg-gradient-to-r from-blue-600 to-violet-600 text-white'
-                              : 'text-slate-600 dark:text-slate-300'
+                              ? 'bg-[#eceff4] dark:bg-[#1a1e28] text-[#111827] dark:text-[#eef0f5]'
+                              : 'text-[#4b5565] dark:text-[#a3a9b8]'
                           }`}
                         >
                           <span className="flex items-center gap-2.5">
-                            <Icon className="h-4 w-4" />
+                            <Icon className="h-4 w-4" strokeWidth={1.5} />
                             {tab.label}
                           </span>
                         </button>

@@ -361,22 +361,22 @@ export function FacultyDashboard() {
   return (
     <AppShell tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab}>
       <div className="space-y-5">
-        <div className="liquid-glass rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="liquid-glass rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <span className="font-mono text-xs font-bold text-blue-500">
+            <span className="font-mono text-xs font-medium text-[#2563EB] dark:text-[#3B82F6]">
               {user?.faculty?.employeeCode} • {user?.department?.code || 'CSE'}
             </span>
-            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
+            <h1 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5] mt-1">
               {user?.fullName} — Faculty Operations
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Generate 90s dynamic codes, verify physical presence, and finalize section attendance
+            <p className="text-xs text-[#6b7487] dark:text-[#7a8296]">
+              Generate 90s dynamic codes, verify classroom presence, and finalize section attendance
             </p>
           </div>
           <button
             type="button"
             onClick={() => setShowNewSession(true)}
-            className="neu-btn px-4 py-2.5 bg-gradient-to-r from-blue-600 to-violet-600 text-white text-xs flex items-center gap-2 shadow-lg shadow-blue-500/25"
+            className="neu-btn px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs flex items-center gap-2"
           >
             <Plus className="h-4 w-4" /> Start New Class Session
           </button>
@@ -614,9 +614,9 @@ export function FacultyDashboard() {
 
             {activeTab === 'approval' && (
               <div className="space-y-4">
-                <div className="liquid-glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Active Session Selector
+                <div className="liquid-glass rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs font-medium text-[#4b5565] dark:text-[#a3a9b8]">
+                    Active session
                   </span>
                   <select
                     value={selectedSessionId || ''}
@@ -659,15 +659,15 @@ export function FacultyDashboard() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-sm">
                     <thead>
-                      <tr className="border-b border-slate-200/70 dark:border-white/10 text-[11px] uppercase text-slate-500">
-                        <th className="py-3 px-2">Date</th>
-                        <th className="py-3 px-2">Subject</th>
-                        <th className="py-3 px-2">Section</th>
-                        <th className="py-3 px-2">Topic</th>
-                        <th className="py-3 px-2">Method</th>
-                        <th className="py-3 px-2">Status</th>
-                        <th className="py-3 px-2">Records</th>
-                        <th className="py-3 px-2 text-right">Report</th>
+                      <tr className="border-b border-[#111827]/10 dark:border-white/10 text-xs text-[#6b7487] dark:text-[#7a8296]">
+                        <th className="py-2.5 px-2 font-medium">Date</th>
+                        <th className="py-2.5 px-2 font-medium">Subject</th>
+                        <th className="py-2.5 px-2 font-medium">Section</th>
+                        <th className="py-2.5 px-2 font-medium">Topic</th>
+                        <th className="py-2.5 px-2 font-medium">Method</th>
+                        <th className="py-2.5 px-2 font-medium">Status</th>
+                        <th className="py-2.5 px-2 font-medium">Records</th>
+                        <th className="py-2.5 px-2 font-medium text-right">Report</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200/50 dark:divide-white/5">

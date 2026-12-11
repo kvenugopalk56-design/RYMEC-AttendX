@@ -4,25 +4,25 @@
 
 @layer base {
   body {
-    @apply bg-[#F4F6FA] text-slate-900 dark:bg-[#060B18] dark:text-slate-100 font-sans transition-colors duration-300;
+    @apply bg-[#f5f7fa] text-[#111827] dark:bg-[#0b0d14] dark:text-[#eef0f5] font-sans antialiased transition-colors duration-200;
   }
 }
 
 @layer components {
   .liquid-glass {
-    @apply bg-white/85 dark:bg-slate-900/75 backdrop-blur-md border border-slate-200/80 dark:border-white/10 shadow-glass-light dark:shadow-glass;
+    @apply bg-white dark:bg-[#11141c] border border-[#111827]/10 dark:border-white/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:shadow-none;
   }
 
   .liquid-glass-elevated {
-    @apply bg-white/95 dark:bg-slate-900/85 backdrop-blur-lg border border-slate-200 dark:border-white/15 shadow-glass-light dark:shadow-glass;
+    @apply bg-white dark:bg-[#1a1e28] border border-[#111827]/10 dark:border-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)];
   }
 
   .clay-card {
-    @apply rounded-2xl bg-gradient-to-br from-white to-slate-100/90 dark:from-slate-800/80 dark:to-slate-900/90 border border-white/80 dark:border-white/10 shadow-clay-light dark:shadow-clay transition-transform duration-200;
+    @apply rounded-xl bg-white dark:bg-[#11141c] border border-[#111827]/10 dark:border-white/10 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none;
   }
 
   .neu-input {
-    @apply rounded-xl bg-slate-100/90 dark:bg-slate-950/75 border border-slate-200/80 dark:border-slate-800 shadow-neu-light dark:shadow-neu px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all;
+    @apply rounded-lg bg-[#eceff4] dark:bg-[#1a1e28] border border-[#111827]/10 dark:border-white/10 px-3.5 py-2 text-sm text-[#111827] dark:text-[#eef0f5] placeholder:text-[#6b7487] dark:placeholder:text-[#7a8296] focus:outline-none focus:ring-2 focus:ring-blue-600/40 focus:border-blue-600 transition-[color,background-color,border-color] duration-150;
   }
 
   select,
@@ -37,22 +37,22 @@
 
   select option,
   select optgroup {
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #ffffff;
+    color: #111827;
   }
 
   .dark select option,
   .dark select optgroup {
-    background-color: #0b1224;
-    color: #f1f5f9;
+    background-color: #11141c;
+    color: #eef0f5;
   }
 
   .neu-btn {
-    @apply rounded-xl font-semibold transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
+    @apply rounded-lg font-medium transition-[color,background-color,border-color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
   }
 
   .terminal-panel {
-    @apply rounded-2xl bg-slate-950 text-slate-200 border border-cyan-500/25 font-mono text-xs shadow-lg;
+    @apply rounded-xl bg-[#07080d] text-[#eef0f5] border border-white/10 font-mono text-xs;
   }
 }
 
