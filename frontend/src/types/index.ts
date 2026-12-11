@@ -89,6 +89,13 @@ export interface RosterStudentRow {
     method?: string;
     markedAt: string;
     remarks?: string | null;
+    verificationMeta?: Record<string, unknown> | null;
+  } | null;
+  latestGpsLog?: {
+    id: string;
+    outcome: string;
+    createdAt: string;
+    details?: Record<string, unknown> | null;
   } | null;
   entryLogs: Array<{ id: string; method: string; recordedAt: string; wifiSsid?: string | null }>;
   alerts: ProxyAlertItem[];

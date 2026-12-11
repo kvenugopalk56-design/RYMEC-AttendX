@@ -405,11 +405,7 @@ router.post(
 
       const requestedRadius =
         body.gpsRadiusMeters ??
-        (hasTeacherGps ? 100 : resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30);
-      const effectiveTeacherRadius =
-        hasTeacherGps && body.gpsAccuracy && body.gpsAccuracy > requestedRadius
-          ? Math.max(requestedRadius, Math.min(Math.round(body.gpsAccuracy), 5000))
-          : requestedRadius;
+        (resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30);
 
       const session = await prisma.classSession.create({
         data: {
@@ -439,13 +435,11 @@ router.post(
               : null,
           gpsRadiusMeters:
             body.attendanceMethod === VerificationMethod.GPS
-              ? effectiveTeacherRadius
+              ? requestedRadius
               : null,
           maxGpsAccuracyMeters:
             body.attendanceMethod === VerificationMethod.GPS
-              ? hasTeacherGps
-                ? 2500
-                : policy?.maxGpsAccuracyMeters ?? 30
+              ? policy?.maxGpsAccuracyMeters ?? 30
               : null,
         },
         include: {
@@ -1088,6 +1082,14 @@ router.post(
       }
 
       const maxAccuracy = session.maxGpsAccuracyMeters ?? 30;
+      const distanceMeters = haversineDistanceMeters(
+        body.latitude,
+        body.longitude,
+        session.gpsLatitude,
+        session.gpsLongitude
+      );
+      const allowedRadius = session.gpsRadiusMeters ?? 30;
+
       if (body.accuracy <= 0 || body.accuracy > maxAccuracy) {
         await prisma.verificationLog.create({
           data: {
@@ -1096,26 +1098,34 @@ router.post(
             method: VerificationMethod.GPS,
             outcome: 'POOR_ACCURACY',
             ipAddress: req.ip ?? null,
-            details: { accuracyMeters: body.accuracy, maxAccuracyMeters: maxAccuracy },
+            details: {
+              latitude: body.latitude,
+              longitude: body.longitude,
+              distanceMeters,
+              allowedRadiusMeters: allowedRadius,
+              accuracyMeters: Number(body.accuracy.toFixed(1)),
+              maxAccuracyMeters: maxAccuracy,
+            },
           },
         });
-        throw new AppError(
-          400,
-          'Unable to verify your location accurately. Please try again.',
-          'POOR_GPS_ACCURACY'
-        );
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'POOR_GPS_ACCURACY',
+            message: 'Unable to verify your location accurately. Please try again.',
+            details: {
+              latitude: body.latitude,
+              longitude: body.longitude,
+              distanceMeters,
+              allowedRadiusMeters: allowedRadius,
+              accuracyMeters: Number(body.accuracy.toFixed(1)),
+              maxAccuracyMeters: maxAccuracy,
+            },
+          },
+        });
       }
 
-      const distanceMeters = haversineDistanceMeters(
-        body.latitude,
-        body.longitude,
-        session.gpsLatitude,
-        session.gpsLongitude
-      );
-      const allowedRadius = session.gpsRadiusMeters ?? 30;
-      const effectiveRadius = allowedRadius + body.accuracy;
-
-      if (distanceMeters > effectiveRadius) {
+      if (distanceMeters > allowedRadius) {
         await prisma.verificationLog.create({
           data: {
             sessionId: session.id,
@@ -1124,17 +1134,28 @@ router.post(
             outcome: 'OUTSIDE_GEOFENCE',
             ipAddress: req.ip ?? null,
             details: {
+              latitude: body.latitude,
+              longitude: body.longitude,
               distanceMeters,
               allowedRadiusMeters: allowedRadius,
-              accuracyMeters: body.accuracy,
+              accuracyMeters: Number(body.accuracy.toFixed(1)),
             },
           },
         });
-        throw new AppError(
-          400,
-          'You are outside the permitted classroom attendance area.',
-          'OUTSIDE_GEOFENCE'
-        );
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'OUTSIDE_GEOFENCE',
+            message: 'You are outside the permitted classroom attendance area.',
+            details: {
+              latitude: body.latitude,
+              longitude: body.longitude,
+              distanceMeters,
+              allowedRadiusMeters: allowedRadius,
+              accuracyMeters: Number(body.accuracy.toFixed(1)),
+            },
+          },
+        });
       }
 
       const spoofing = evaluateGpsSpoofingIndicators({
@@ -1146,6 +1167,8 @@ router.post(
       });
 
       const verificationMeta = {
+        latitude: body.latitude,
+        longitude: body.longitude,
         distanceMeters,
         accuracyMeters: Number(body.accuracy.toFixed(2)),
         allowedRadiusMeters: allowedRadius,
@@ -1238,6 +1261,8 @@ router.post(
           markedAt: now.toISOString(),
           method: 'GPS',
           status: 'PRESENT',
+          latitude: body.latitude,
+          longitude: body.longitude,
           distanceMeters,
           accuracyMeters: body.accuracy,
         },
@@ -1449,7 +1474,7 @@ router.get(
 
       if (!session) throw new AppError(404, 'Session not found', 'NOT_FOUND');
 
-      const [sectionStudents, requests, records, entryLogs, proxyAlerts, priorIncidents] = await Promise.all([
+      const [sectionStudents, requests, records, entryLogs, proxyAlerts, priorIncidents, gpsLogs] = await Promise.all([
         prisma.student.findMany({
           where: { sectionId: session.sectionId },
           include: {
@@ -1470,7 +1495,16 @@ router.get(
           },
           orderBy: { createdAt: 'desc' },
         }),
+        prisma.verificationLog.findMany({
+          where: { sessionId: session.id, method: VerificationMethod.GPS },
+          orderBy: { createdAt: 'desc' },
+        }),
       ]);
+
+      const gpsLogMap = new Map<string, (typeof gpsLogs)[number]>();
+      for (const gl of gpsLogs) {
+        if (!gpsLogMap.has(gl.studentId)) gpsLogMap.set(gl.studentId, gl);
+      }
 
       const reqMap = new Map(requests.map((r) => [r.studentId, r]));
       const recMap = new Map(records.map((r) => [r.studentId, r]));
@@ -1514,6 +1548,7 @@ router.get(
           registeredDevicesCount: st.devices.length,
           submission: reqRow,
           finalRecord: recRow,
+          latestGpsLog: gpsLogMap.get(st.id) ?? null,
           entryLogs: entries,
           alerts,
           priorConfirmedIncidents,

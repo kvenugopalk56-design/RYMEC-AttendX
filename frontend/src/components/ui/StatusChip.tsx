@@ -41,6 +41,8 @@ const STYLES: Record<string, string> = {
   EXCELLENT: 'bg-emerald-500/10 text-[#16a34a] dark:text-[#4cc38a] border-emerald-500/20',
   ON_TRACK: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20',
   AT_RISK: 'bg-red-500/10 text-[#dc2626] dark:text-[#e5484d] border-red-500/20',
+  OUTSIDE_GEOFENCE: 'bg-red-500/10 text-[#dc2626] dark:text-[#e5484d] border-red-500/20',
+  POOR_ACCURACY: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20',
   NO_CLASSES: 'bg-[#111827]/5 dark:bg-white/5 text-[#6b7487] dark:text-[#7a8296] border-[#111827]/10 dark:border-white/10',
 };
 

@@ -12,10 +12,12 @@ export function setAuthToken(token: string | null) {
 export class ApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, message: string, code = 'API_ERROR') {
+  details?: Record<string, unknown>;
+  constructor(status: number, message: string, code = 'API_ERROR', details?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -38,7 +40,8 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     throw new ApiError(
       res.status,
       payload?.error?.message || `Request failed (${res.status})`,
-      payload?.error?.code || 'API_ERROR'
+      payload?.error?.code || 'API_ERROR',
+      payload?.error?.details
     );
   }
 
