@@ -182,36 +182,79 @@ export function GpsSessionPanel({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 uppercase text-[10px]">
-                <th className="py-2.5 pr-3">USN</th>
-                <th className="py-2.5 px-3">Student</th>
-                <th className="py-2.5 px-3">Method</th>
-                <th className="py-2.5 px-3">Timestamp</th>
-                <th className="py-2.5 pl-3 text-right">Status</th>
+              <tr className="border-b border-[#111827]/10 dark:border-white/10 text-[#6b7487] dark:text-[#7a8296] text-xs">
+                <th className="py-2.5 pr-3 font-medium">USN</th>
+                <th className="py-2.5 px-3 font-medium">Student</th>
+                <th className="py-2.5 px-3 font-medium">Current GPS location</th>
+                <th className="py-2.5 px-3 font-medium text-right">Distance</th>
+                <th className="py-2.5 px-3 font-medium">Timestamp</th>
+                <th className="py-2.5 pl-3 font-medium text-right">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200/50 dark:divide-white/5">
-              {roster.map((row) => (
-                <tr key={row.studentId}>
-                  <td className="py-2.5 pr-3 font-mono font-bold text-blue-500">{row.usn}</td>
-                  <td className="py-2.5 px-3 font-semibold">{row.fullName}</td>
-                  <td className="py-2.5 px-3">
-                    {row.finalRecord?.method ? (
-                      <StatusChip status={row.finalRecord.method} />
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
-                  <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">
-                    {row.finalRecord
-                      ? new Date(row.finalRecord.markedAt).toLocaleTimeString()
-                      : '—'}
-                  </td>
-                  <td className="py-2.5 pl-3 text-right">
-                    <StatusChip status={row.finalRecord?.status ?? 'AWAITING_GPS'} />
-                  </td>
-                </tr>
-              ))}
+            <tbody className="divide-y divide-[#111827]/5 dark:divide-white/5">
+              {roster.map((row) => {
+                const gpsDetails =
+                  (row.finalRecord?.verificationMeta as Record<string, unknown> | null | undefined) ??
+                  (row.latestGpsLog?.details as Record<string, unknown> | null | undefined) ??
+                  null;
+                const lat = typeof gpsDetails?.latitude === 'number' ? gpsDetails.latitude : null;
+                const lng = typeof gpsDetails?.longitude === 'number' ? gpsDetails.longitude : null;
+                const dist = typeof gpsDetails?.distanceMeters === 'number' ? gpsDetails.distanceMeters : null;
+                const acc = typeof gpsDetails?.accuracyMeters === 'number' ? gpsDetails.accuracyMeters : null;
+                const statusLabel =
+                  row.finalRecord?.status ??
+                  (row.latestGpsLog?.outcome === 'OUTSIDE_GEOFENCE'
+                    ? 'OUTSIDE_GEOFENCE'
+                    : row.latestGpsLog?.outcome === 'POOR_ACCURACY'
+                      ? 'POOR_ACCURACY'
+                      : 'AWAITING_GPS');
+
+                return (
+                  <tr key={row.studentId}>
+                    <td className="py-2.5 pr-3 font-mono font-medium text-[#2563EB] dark:text-[#3B82F6]">
+                      {row.usn}
+                    </td>
+                    <td className="py-2.5 px-3 font-medium text-[#111827] dark:text-[#eef0f5]">
+                      {row.fullName}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-[#4b5565] dark:text-[#a3a9b8] tabular-nums">
+                      {lat !== null && lng !== null ? (
+                        <span>
+                          {lat.toFixed(5)}, {lng.toFixed(5)}
+                          {acc !== null && ` (±${Math.round(acc)}m)`}
+                        </span>
+                      ) : (
+                        <span className="text-[#6b7487]">—</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-right tabular-nums">
+                      {dist !== null ? (
+                        <span
+                          className={
+                            dist <= (session.gpsRadiusMeters ?? 30)
+                              ? 'text-[#16a34a] dark:text-[#4cc38a] font-medium'
+                              : 'text-[#dc2626] dark:text-[#e5484d] font-medium'
+                          }
+                        >
+                          {dist}m
+                        </span>
+                      ) : (
+                        <span className="text-[#6b7487]">—</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-[#6b7487] tabular-nums">
+                      {row.finalRecord
+                        ? new Date(row.finalRecord.markedAt).toLocaleTimeString()
+                        : row.latestGpsLog
+                          ? new Date(row.latestGpsLog.createdAt).toLocaleTimeString()
+                          : '—'}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right">
+                      <StatusChip status={statusLabel} />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -42,6 +42,8 @@ interface GpsSuccessReceipt {
   time: string;
   method: string;
   status: string;
+  latitude?: number;
+  longitude?: number;
   distanceMeters?: number;
   accuracyMeters?: number;
 }
@@ -63,6 +65,13 @@ export function GpsAttendanceCard({
   const [permissionState, setPermissionState] = useState<'granted' | 'denied' | 'prompt' | 'unavailable'>('prompt');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [lastCoords, setLastCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+    distanceMeters?: number;
+    allowedRadiusMeters?: number;
+  } | null>(null);
   const [receipt, setReceipt] = useState<GpsSuccessReceipt | null>(null);
 
   useEffect(() => {
@@ -106,6 +115,11 @@ export function GpsAttendanceCard({
 
     setSubmitting(true);
     const submitPosition = async (position: GeolocationPosition) => {
+      setLastCoords({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: Math.round(position.coords.accuracy),
+      });
       try {
         const res = await apiRequest<GpsSuccessReceipt>(
           `/api/sessions/${session.id}/gps-attendance`,
@@ -126,6 +140,21 @@ export function GpsAttendanceCard({
         if (err instanceof ApiError) {
           setErrorCode(err.code);
           setErrorMsg(err.message);
+          if (err.details) {
+            setLastCoords({
+              latitude: Number(err.details.latitude ?? position.coords.latitude),
+              longitude: Number(err.details.longitude ?? position.coords.longitude),
+              accuracy: Math.round(Number(err.details.accuracyMeters ?? position.coords.accuracy)),
+              distanceMeters:
+                err.details.distanceMeters !== undefined
+                  ? Number(err.details.distanceMeters)
+                  : undefined,
+              allowedRadiusMeters:
+                err.details.allowedRadiusMeters !== undefined
+                  ? Number(err.details.allowedRadiusMeters)
+                  : undefined,
+            });
+          }
         } else {
           setErrorCode('NETWORK_ERROR');
           setErrorMsg('Network error while verifying location. Please check your connection and try again.');
@@ -284,6 +313,16 @@ export function GpsAttendanceCard({
                 {displayReceipt.status}
               </span>
             </div>
+            {displayReceipt.latitude !== undefined && displayReceipt.longitude !== undefined && (
+              <div className="col-span-2 sm:col-span-3 rounded-xl p-2.5 bg-white/60 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] uppercase text-slate-500">Your GPS Location</span>
+                <span className="font-mono text-[11px] text-[#111827] dark:text-[#eef0f5] tabular-nums">
+                  {displayReceipt.latitude.toFixed(6)}, {displayReceipt.longitude.toFixed(6)}
+                  {displayReceipt.distanceMeters !== undefined && ` • ${displayReceipt.distanceMeters}m away`}
+                  {displayReceipt.accuracyMeters !== undefined && ` • ±${Math.round(displayReceipt.accuracyMeters)}m`}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -311,6 +350,14 @@ export function GpsAttendanceCard({
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <p className="font-semibold">{errorMsg}</p>
+                {lastCoords && (
+                  <p className="font-mono text-[11px] opacity-90 tabular-nums">
+                    Your location: {lastCoords.latitude.toFixed(6)}, {lastCoords.longitude.toFixed(6)}
+                    {lastCoords.distanceMeters !== undefined &&
+                      ` • Distance: ${lastCoords.distanceMeters}m (Limit: ${lastCoords.allowedRadiusMeters ?? session.gpsRadiusMeters ?? 30}m)`}
+                    {` • Accuracy: ±${lastCoords.accuracy}m`}
+                  </p>
+                )}
                 {errorCode === 'PERMISSION_DENIED' && (
                   <p className="text-[11px] opacity-85">
                     Tip: In Chrome/Edge/Safari, click the site settings icon in the address bar → Location → Allow, then click Mark Attendance again.
