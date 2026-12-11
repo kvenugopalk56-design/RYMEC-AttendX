@@ -23,6 +23,7 @@ interface SubjectPerformance {
   name: string;
   minRequiredPct: number;
   present: number;
+  absent?: number;
   total: number;
   percentage: number;
   atRisk: boolean;
@@ -34,6 +35,7 @@ interface StudentPerformanceRow {
   fullName: string;
   email: string;
   phone?: string | null;
+  avatarUrl?: string | null;
   isActive: boolean;
   branch: string;
   departmentName?: string;
@@ -316,7 +318,20 @@ export function StudentPerformanceView() {
                         {st.usn}
                       </td>
                       <td className="py-3 px-3 font-medium text-[#111827] dark:text-[#eef0f5]">
-                        {st.fullName}
+                        <div className="flex items-center gap-2.5">
+                          {st.avatarUrl ? (
+                            <img
+                              src={st.avatarUrl}
+                              alt={st.fullName}
+                              className="h-7 w-7 rounded-md object-cover border border-[#111827]/10 dark:border-white/10 shrink-0"
+                            />
+                          ) : (
+                            <div className="h-7 w-7 rounded-md bg-[#eceff4] dark:bg-[#1a1e28] border border-[#111827]/10 dark:border-white/10 flex items-center justify-center text-[11px] font-medium text-[#4b5565] dark:text-[#a3a9b8] shrink-0">
+                              {st.fullName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <span>{st.fullName}</span>
+                        </div>
                       </td>
                       <td className="py-3 px-3 font-mono text-[#4b5565] dark:text-[#a3a9b8]">
                         {st.branch} • Sem {st.semesterNumber} • Sec {st.sectionLetter}
@@ -377,22 +392,40 @@ export function StudentPerformanceView() {
       {selectedStudent && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="liquid-glass-elevated rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
-            {/* Header */}
+            {/* Header with Profile Photo */}
             <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#111827]/10 dark:border-white/10">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-medium px-2 py-0.5 rounded bg-[#eceff4] dark:bg-[#1a1e28] text-[#2563EB] dark:text-[#3B82F6] border border-[#111827]/10 dark:border-white/10">
-                    {selectedStudent.usn}
-                  </span>
-                  <StatusChip status={selectedStudent.performanceTier} />
-                  <StatusChip status={selectedStudent.isActive ? 'ACTIVE' : 'INACTIVE'} />
+              <div className="flex items-start gap-3.5">
+                {selectedStudent.avatarUrl ? (
+                  <img
+                    src={selectedStudent.avatarUrl}
+                    alt={selectedStudent.fullName}
+                    className="h-14 w-14 rounded-lg object-cover border border-[#111827]/15 dark:border-white/15 shrink-0"
+                  />
+                ) : (
+                  <div className="h-14 w-14 rounded-lg bg-[#eceff4] dark:bg-[#1a1e28] border border-[#111827]/10 dark:border-white/10 flex items-center justify-center text-lg font-semibold text-[#4b5565] dark:text-[#a3a9b8] shrink-0">
+                    {selectedStudent.fullName
+                      .split(' ')
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((p) => p[0]?.toUpperCase())
+                      .join('')}
+                  </div>
+                )}
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-medium px-2 py-0.5 rounded bg-[#eceff4] dark:bg-[#1a1e28] text-[#2563EB] dark:text-[#3B82F6] border border-[#111827]/10 dark:border-white/10">
+                      {selectedStudent.usn}
+                    </span>
+                    <StatusChip status={selectedStudent.performanceTier} />
+                    <StatusChip status={selectedStudent.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  </div>
+                  <h3 className="text-lg font-semibold text-[#111827] dark:text-[#eef0f5] mt-1.5">
+                    {selectedStudent.fullName}
+                  </h3>
+                  <p className="text-xs text-[#6b7487] dark:text-[#7a8296]">
+                    {selectedStudent.departmentName || selectedStudent.branch} • {selectedStudent.semesterLabel} • Section {selectedStudent.sectionName} (Batch {selectedStudent.batchYear})
+                  </p>
                 </div>
-                <h3 className="text-lg font-semibold text-[#111827] dark:text-[#eef0f5] mt-2">
-                  {selectedStudent.fullName}
-                </h3>
-                <p className="text-xs text-[#6b7487] dark:text-[#7a8296]">
-                  {selectedStudent.departmentName || selectedStudent.branch} • {selectedStudent.semesterLabel} • Section {selectedStudent.sectionName} (Batch {selectedStudent.batchYear})
-                </p>
               </div>
               <button
                 type="button"
@@ -539,6 +572,81 @@ export function StudentPerformanceView() {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+
+            {/* All Subjects Detailed Table with Percentages */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold text-[#111827] dark:text-[#eef0f5]">
+                Subject-wise attendance details ({selectedStudent.subjects.length})
+              </h4>
+              {selectedStudent.subjects.length === 0 ? (
+                <div className="rounded-lg p-3 bg-[#f5f7fa] dark:bg-[#0b0d14] border border-[#111827]/10 dark:border-white/10 text-xs text-[#6b7487]">
+                  No enrolled subjects found for this student.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-[#111827]/10 dark:border-white/10">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#f5f7fa] dark:bg-[#0b0d14] border-b border-[#111827]/10 dark:border-white/10 text-[#6b7487] dark:text-[#7a8296]">
+                        <th className="py-2 px-3 font-medium">Subject</th>
+                        <th className="py-2 px-2 font-medium text-right">Present</th>
+                        <th className="py-2 px-2 font-medium text-right">Absent</th>
+                        <th className="py-2 px-2 font-medium text-right">Total</th>
+                        <th className="py-2 px-3 font-medium text-right">Percentage</th>
+                        <th className="py-2 px-3 font-medium text-right">Standing</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#111827]/5 dark:divide-white/5">
+                      {selectedStudent.subjects.map((sub) => {
+                        const absentCount = sub.absent ?? Math.max(0, sub.total - sub.present);
+                        return (
+                          <tr key={sub.code}>
+                            <td className="py-2 px-3">
+                              <span className="font-mono text-[11px] font-medium text-[#2563EB] mr-1.5">
+                                {sub.code}
+                              </span>
+                              <span className="text-[#111827] dark:text-[#eef0f5]">{sub.name}</span>
+                            </td>
+                            <td className="py-2 px-2 font-mono tabular-nums text-right">
+                              {sub.present}
+                            </td>
+                            <td className="py-2 px-2 font-mono tabular-nums text-right">
+                              {absentCount}
+                            </td>
+                            <td className="py-2 px-2 font-mono tabular-nums text-right">
+                              {sub.total}
+                            </td>
+                            <td
+                              className={`py-2 px-3 font-mono tabular-nums font-semibold text-right ${
+                                sub.total === 0
+                                  ? 'text-[#6b7487]'
+                                  : sub.atRisk
+                                    ? 'text-[#dc2626] dark:text-[#e5484d]'
+                                    : 'text-[#16a34a] dark:text-[#4cc38a]'
+                              }`}
+                            >
+                              {sub.total === 0 ? '—' : `${sub.percentage}%`}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <StatusChip
+                                status={
+                                  sub.total === 0
+                                    ? 'NO_CLASSES'
+                                    : sub.atRisk
+                                      ? 'AT_RISK'
+                                      : sub.percentage >= 85
+                                        ? 'EXCELLENT'
+                                        : 'ON_TRACK'
+                                }
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>

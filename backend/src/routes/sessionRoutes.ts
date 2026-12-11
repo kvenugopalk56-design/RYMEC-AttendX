@@ -129,7 +129,7 @@ router.get(
           ...(semester && !Number.isNaN(semester) ? { section: { semester: { number: semester } } } : {}),
         },
         include: {
-          user: { select: { fullName: true, email: true, phone: true, isActive: true } },
+          user: { select: { fullName: true, email: true, phone: true, avatarUrl: true, isActive: true } },
           department: { select: { code: true, name: true } },
           section: { include: { semester: { select: { number: true, label: true } } } },
           devices: { where: { status: DeviceStatus.ACTIVE }, select: { id: true } },
@@ -205,6 +205,7 @@ router.get(
           const atRisk = sub.total > 0 && pct < sub.minRequiredPct;
           return {
             ...sub,
+            absent: sub.total - sub.present,
             percentage: pct,
             atRisk,
           };
@@ -216,6 +217,7 @@ router.get(
           fullName: st.user.fullName,
           email: st.user.email,
           phone: st.user.phone,
+          avatarUrl: st.user.avatarUrl,
           isActive: st.user.isActive,
           branch: st.department.code,
           departmentName: st.department.name,
@@ -272,6 +274,7 @@ const createSessionSchema = z.object({
     .default(VerificationMethod.DYNAMIC_CODE),
   gpsLatitude: z.number().min(-90).max(90).optional(),
   gpsLongitude: z.number().min(-180).max(180).optional(),
+  gpsAccuracy: z.number().min(0).optional(),
   gpsRadiusMeters: z.coerce.number().int().min(10).max(500).optional(),
   barcodeRequired: z.boolean().default(false),
   wifiSsidExpected: z.string().optional(),
@@ -400,6 +403,14 @@ router.post(
           ? SessionStatus.ACTIVE
           : SessionStatus.VERIFICATION_OPEN;
 
+      const requestedRadius =
+        body.gpsRadiusMeters ??
+        (hasTeacherGps ? 100 : resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30);
+      const effectiveTeacherRadius =
+        hasTeacherGps && body.gpsAccuracy && body.gpsAccuracy > requestedRadius
+          ? Math.min(Math.round(body.gpsAccuracy), 250)
+          : requestedRadius;
+
       const session = await prisma.classSession.create({
         data: {
           subjectId: body.subjectId,
@@ -428,8 +439,7 @@ router.post(
               : null,
           gpsRadiusMeters:
             body.attendanceMethod === VerificationMethod.GPS
-              ? body.gpsRadiusMeters ??
-                (hasTeacherGps ? 100 : resolvedClassroom?.radiusMeters ?? policy?.defaultGpsRadiusMeters ?? 30)
+              ? effectiveTeacherRadius
               : null,
           maxGpsAccuracyMeters:
             body.attendanceMethod === VerificationMethod.GPS
@@ -1103,8 +1113,9 @@ router.post(
         session.gpsLongitude
       );
       const allowedRadius = session.gpsRadiusMeters ?? 30;
+      const effectiveRadius = allowedRadius + Math.min(body.accuracy * 0.5, 15);
 
-      if (distanceMeters > allowedRadius) {
+      if (distanceMeters > effectiveRadius) {
         await prisma.verificationLog.create({
           data: {
             sessionId: session.id,
