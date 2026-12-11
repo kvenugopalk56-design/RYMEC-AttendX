@@ -266,7 +266,7 @@ export function FacultyDashboard() {
     if (creatingSession) return;
     setCreatingSession(true);
     try {
-      let teacherCoords: { gpsLatitude?: number; gpsLongitude?: number } = {};
+      let teacherCoords: { gpsLatitude?: number; gpsLongitude?: number; gpsAccuracy?: number } = {};
       if (newMethod === 'GPS') {
         if (!('geolocation' in navigator)) {
           throw new Error('GPS is not supported by your browser.');
@@ -302,6 +302,7 @@ export function FacultyDashboard() {
         teacherCoords = {
           gpsLatitude: pos.coords.latitude,
           gpsLongitude: pos.coords.longitude,
+          gpsAccuracy: pos.coords.accuracy,
         };
       }
 
