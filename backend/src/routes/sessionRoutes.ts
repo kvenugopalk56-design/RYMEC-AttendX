@@ -109,6 +109,115 @@ router.get('/', requireAuth, async (req, res, next) => {
   }
 });
 
+/**
+ * GET /api/sessions/student-performance
+ * Faculty/Admin student attendance performance grouped/filterable by Branch, Semester, Section & Performance tier.
+ */
+router.get(
+  '/student-performance',
+  requireAuth,
+  requireRole(RoleName.FACULTY, RoleName.ADMIN, RoleName.DEPT_ADMIN),
+  async (req, res, next) => {
+    try {
+      const branch = typeof req.query.branch === 'string' ? req.query.branch.toUpperCase().trim() : undefined;
+      const semester = req.query.semester ? Number(req.query.semester) : undefined;
+      const sectionLetter = typeof req.query.section === 'string' ? req.query.section.toUpperCase().trim() : undefined;
+
+      const students = await prisma.student.findMany({
+        where: {
+          ...(branch && branch !== 'ALL' ? { department: { code: branch } } : {}),
+          ...(semester && !Number.isNaN(semester) ? { section: { semester: { number: semester } } } : {}),
+        },
+        include: {
+          user: { select: { fullName: true, email: true, isActive: true } },
+          department: { select: { code: true, name: true } },
+          section: { include: { semester: { select: { number: true, label: true } } } },
+          attendanceRecords: {
+            include: {
+              session: {
+                include: {
+                  subject: { select: { id: true, code: true, name: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { usn: 'asc' },
+      });
+
+      const filtered = sectionLetter && sectionLetter !== 'ALL'
+        ? students.filter((s) => s.section.name.toUpperCase().endsWith(sectionLetter))
+        : students;
+
+      const rows = filtered.map((st) => {
+        const total = st.attendanceRecords.length;
+        const present = st.attendanceRecords.filter(
+          (r) => r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.EXCUSED
+        ).length;
+        const absent = st.attendanceRecords.filter((r) => r.status === AttendanceStatus.ABSENT).length;
+        const percentage = total > 0 ? Number(((present / total) * 100).toFixed(1)) : 100;
+
+        let performanceTier: 'EXCELLENT' | 'ON_TRACK' | 'AT_RISK' | 'NO_CLASSES' = 'NO_CLASSES';
+        if (total > 0) {
+          if (percentage >= 85) performanceTier = 'EXCELLENT';
+          else if (percentage >= 75) performanceTier = 'ON_TRACK';
+          else performanceTier = 'AT_RISK';
+        }
+
+        const subjectMap = new Map<string, { code: string; name: string; present: number; total: number }>();
+        for (const rec of st.attendanceRecords) {
+          const subj = rec.session.subject;
+          const entry = subjectMap.get(subj.id) ?? { code: subj.code, name: subj.name, present: 0, total: 0 };
+          entry.total += 1;
+          if (rec.status === AttendanceStatus.PRESENT || rec.status === AttendanceStatus.EXCUSED) {
+            entry.present += 1;
+          }
+          subjectMap.set(subj.id, entry);
+        }
+
+        const subjects = Array.from(subjectMap.values()).map((sub) => ({
+          ...sub,
+          percentage: sub.total > 0 ? Number(((sub.present / sub.total) * 100).toFixed(1)) : 100,
+        }));
+
+        return {
+          studentId: st.id,
+          usn: st.usn,
+          fullName: st.user.fullName,
+          email: st.user.email,
+          isActive: st.user.isActive,
+          branch: st.department.code,
+          semesterNumber: st.section.semester.number,
+          semesterLabel: st.section.semester.label,
+          sectionName: st.section.name,
+          sectionLetter: st.section.name.slice(-1),
+          totalClasses: total,
+          presentClasses: present,
+          absentClasses: absent,
+          percentage,
+          performanceTier,
+          subjects,
+        };
+      });
+
+      res.json({
+        success: true,
+        data: {
+          summary: {
+            totalStudents: rows.length,
+            excellentCount: rows.filter((r) => r.performanceTier === 'EXCELLENT').length,
+            onTrackCount: rows.filter((r) => r.performanceTier === 'ON_TRACK').length,
+            atRiskCount: rows.filter((r) => r.performanceTier === 'AT_RISK').length,
+          },
+          students: rows,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 const createSessionSchema = z.object({
   subjectId: z.string().min(1),
   sectionId: z.string().optional(),

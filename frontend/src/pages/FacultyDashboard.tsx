@@ -14,6 +14,7 @@ import {
   MapPin,
   ScanBarcode,
   KeyRound,
+  TrendingUp,
 } from 'lucide-react';
 import { apiRequest, ApiError, downloadCsv } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -23,6 +24,7 @@ import { StatusChip } from '../components/ui/StatusChip';
 import { LiveApprovalCenter } from '../components/faculty/LiveApprovalCenter';
 import { GpsSessionPanel } from '../components/faculty/GpsSessionPanel';
 import { BarcodeScannerPanel } from '../components/faculty/BarcodeScannerPanel';
+import { StudentPerformanceView } from '../components/faculty/StudentPerformanceView';
 import { IntegrityDisciplinaryMonitor } from '../components/monitoring/IntegrityDisciplinaryMonitor';
 import { AttendanceMethodType, ClassSessionItem, ClassroomItem } from '../types';
 
@@ -354,6 +356,7 @@ export function FacultyDashboard() {
   const tabs: NavTab[] = [
     { id: 'overview', label: 'Faculty Control', icon: LayoutDashboard },
     { id: 'approval', label: 'Live Approval Center', icon: Radio, badge: activeCount },
+    { id: 'performance', label: 'Student Performance', icon: TrendingUp },
     { id: 'integrity', label: 'Integrity & Appeals', icon: ShieldAlert, badge: alertsCount },
     { id: 'history', label: 'Session History', icon: History },
   ];
@@ -417,9 +420,8 @@ export function FacultyDashboard() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 xl:grid-cols-[1.1fr_0.9fr] gap-5">
-                  <div className="liquid-glass rounded-2xl p-5 space-y-3">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <div className="liquid-glass rounded-xl p-5 space-y-3">
+                    <h3 className="text-sm font-semibold text-[#111827] dark:text-[#eef0f5]">
                       Class Sessions
                     </h3>
                     {sessions.length === 0 ? (
@@ -430,7 +432,7 @@ export function FacultyDashboard() {
                         <button
                           type="button"
                           onClick={() => setShowNewSession(true)}
-                          className="neu-btn px-4 py-2 text-xs bg-blue-600 text-white inline-flex items-center gap-1.5"
+                          className="neu-btn px-4 py-2 text-xs bg-[#2563EB] text-white inline-flex items-center gap-1.5"
                         >
                           <Plus className="h-3.5 w-3.5" /> Start New Class Session
                         </button>
@@ -439,22 +441,22 @@ export function FacultyDashboard() {
                       sessions.slice(0, 6).map((s) => (
                         <div
                           key={s.id}
-                          className="rounded-xl p-4 bg-slate-900/5 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-3"
+                          className="rounded-xl p-4 bg-[#f5f7fa] dark:bg-[#0b0d14] border border-[#111827]/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-3"
                         >
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs font-bold text-blue-500">
+                              <span className="font-mono text-xs font-medium text-[#2563EB] dark:text-[#3B82F6]">
                                 {s.subject.code}
                               </span>
-                              <span className="font-mono text-xs text-slate-400">
+                              <span className="font-mono text-xs text-[#6b7487]">
                                 {s.section.name} • Room {s.room}
                               </span>
                               <StatusChip status={s.status} />
                             </div>
-                            <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
+                            <p className="text-sm font-medium text-[#111827] dark:text-[#eef0f5] mt-1">
                               {s.subject.name}
                             </p>
-                            {s.topic && <p className="text-xs text-slate-500">{s.topic}</p>}
+                            {s.topic && <p className="text-xs text-[#6b7487]">{s.topic}</p>}
                           </div>
 
                           <div className="flex items-center gap-2">
@@ -462,9 +464,9 @@ export function FacultyDashboard() {
                               <button
                                 type="button"
                                 onClick={() => handleStartAndOpen(s.id)}
-                                className="neu-btn px-3.5 py-2 text-xs bg-emerald-600 text-white flex items-center gap-1.5"
+                                className="neu-btn px-3.5 py-2 text-xs bg-[#16a34a] text-white flex items-center gap-1.5"
                               >
-                                <Play className="h-3.5 w-3.5" /> Start & Open Center
+                                <Play className="h-3.5 w-3.5" /> Start &amp; Open Center
                               </button>
                             ) : (
                               <button
@@ -473,7 +475,7 @@ export function FacultyDashboard() {
                                   setSelectedSessionId(s.id);
                                   setActiveTab('approval');
                                 }}
-                                className="neu-btn px-3.5 py-2 text-xs bg-blue-600 text-white"
+                                className="neu-btn px-3.5 py-2 text-xs bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
                               >
                                 Open Approval Center
                               </button>
@@ -482,132 +484,6 @@ export function FacultyDashboard() {
                         </div>
                       ))
                     )}
-                  </div>
-
-                  {/* Collected Students by Section Directory */}
-                  <div className="liquid-glass rounded-2xl p-5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                          <Users className="h-4 w-4 text-blue-500" />
-                          Registered Students by Section
-                        </h3>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Students collected per Branch, Semester & Section
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <select
-                          value={dirBranchFilter}
-                          onChange={(e) => setDirBranchFilter(e.target.value)}
-                          className="neu-input py-1 px-2 text-xs"
-                        >
-                          <option value="ALL">All Branches</option>
-                          {VTU_BRANCH_OPTIONS.map((b) => (
-                            <option key={b.code} value={b.code}>
-                              {b.code}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={dirSemFilter}
-                          onChange={(e) => setDirSemFilter(e.target.value)}
-                          className="neu-input py-1 px-2 text-xs"
-                        >
-                          <option value="ALL">All Sems</option>
-                          {VTU_SEMESTERS.map((n) => (
-                            <option key={n} value={String(n)}>
-                              Sem {n}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    {(() => {
-                      const students = (metadata?.students || []).filter((st) => {
-                        if (dirBranchFilter !== 'ALL' && st.department.code !== dirBranchFilter) return false;
-                        if (dirSemFilter !== 'ALL' && String(st.section.semester?.number || '') !== dirSemFilter) {
-                          return false;
-                        }
-                        return true;
-                      });
-
-                      if (students.length === 0) {
-                        return (
-                          <div className="rounded-xl p-6 bg-slate-900/5 dark:bg-white/5 border border-dashed border-slate-300/60 dark:border-white/10 text-center text-xs text-slate-500">
-                            No registered students found for this filter yet. Students registering via the portal will automatically appear under their Branch, Semester & Section.
-                          </div>
-                        );
-                      }
-
-                      const grouped = students.reduce<Record<string, typeof students>>((acc, st) => {
-                        const key = st.section.name;
-                        acc[key] = acc[key] || [];
-                        acc[key].push(st);
-                        return acc;
-                      }, {});
-
-                      return (
-                        <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
-                          {Object.entries(grouped).map(([secName, list]) => {
-                            const sample = list[0];
-                            const secLetter = secName.slice(-1);
-                            const semNum = sample.section.semester?.number || 5;
-                            return (
-                              <div
-                                key={secName}
-                                className="rounded-xl p-3 bg-slate-900/5 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 space-y-2"
-                              >
-                                <div className="flex items-center justify-between">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-mono text-xs font-bold text-blue-500 px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/20">
-                                      {secName}
-                                    </span>
-                                    <span className="text-[11px] text-slate-500 font-semibold">
-                                      {list.length} Registered Student{list.length === 1 ? '' : 's'}
-                                    </span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setNewBranch(sample.department.code);
-                                      setNewSemester(semNum);
-                                      if (VTU_SECTIONS.includes(secLetter)) setNewSecLetter(secLetter);
-                                      setShowNewSession(true);
-                                    }}
-                                    className="text-[11px] font-semibold text-blue-500 hover:underline"
-                                  >
-                                    + Start Class
-                                  </button>
-                                </div>
-                                <div className="space-y-1.5">
-                                  {list.map((st) => (
-                                    <div
-                                      key={st.id}
-                                      className="flex items-center justify-between text-xs py-1 px-2 rounded-lg bg-white/60 dark:bg-slate-950/40"
-                                    >
-                                      <div>
-                                        <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                                          {st.usn}
-                                        </span>
-                                        <span className="ml-2 font-medium text-slate-700 dark:text-slate-300">
-                                          {st.user.fullName}
-                                        </span>
-                                      </div>
-                                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-violet-500/10 text-violet-500 border border-violet-500/20">
-                                        {st.accommodation || 'Day Scholar'}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
-                  </div>
                 </div>
               </div>
             )}
@@ -650,6 +526,8 @@ export function FacultyDashboard() {
                 )}
               </div>
             )}
+
+            {activeTab === 'performance' && <StudentPerformanceView />}
 
             {activeTab === 'integrity' && <IntegrityDisciplinaryMonitor />}
 
