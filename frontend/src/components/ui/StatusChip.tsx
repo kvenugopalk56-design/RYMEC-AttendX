@@ -17,37 +17,45 @@ type StatusType =
   | string;
 
 const STYLES: Record<string, string> = {
-  APPROVED: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  PRESENT: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  PENDING: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
-  UNDER_REVIEW: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30',
-  REJECTED: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
-  REJECTED_REQUEST: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
-  SUSPECTED_PROXY: 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30',
-  CONFIRMED_PROXY: 'bg-rose-600/20 text-rose-700 dark:text-rose-300 border-rose-500/50 font-bold',
-  DENIED: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
-  ABSENT: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30',
-  NOT_SUBMITTED: 'bg-slate-500/10 text-slate-500 dark:text-slate-400 border-slate-400/25',
-  EXCUSED: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
-  DISMISSED: 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30',
-  GPS: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  BARCODE_SCAN: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
-  DYNAMIC_CODE: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30',
-  ACTIVE: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  VERIFICATION_OPEN: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
-  FINALIZED: 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30',
-  REGISTERED: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  UNREGISTERED: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  APPROVED: 'bg-emerald-500/10 text-[#16a34a] dark:text-[#4cc38a] border-emerald-500/20',
+  PRESENT: 'bg-emerald-500/10 text-[#16a34a] dark:text-[#4cc38a] border-emerald-500/20',
+  PENDING: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20',
+  UNDER_REVIEW: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20',
+  REJECTED: 'bg-red-500/10 text-[#dc2626] dark:text-[#e5484d] border-red-500/20',
+  REJECTED_REQUEST: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20',
+  SUSPECTED_PROXY: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20',
+  CONFIRMED_PROXY: 'bg-red-500/15 text-[#dc2626] dark:text-[#e5484d] border-red-500/30 font-medium',
+  DENIED: 'bg-red-500/10 text-[#dc2626] dark:text-[#e5484d] border-red-500/20',
+  ABSENT: 'bg-[#111827]/5 dark:bg-white/5 text-[#4b5565] dark:text-[#a3a9b8] border-[#111827]/10 dark:border-white/10',
+  NOT_SUBMITTED: 'bg-[#111827]/5 dark:bg-white/5 text-[#6b7487] dark:text-[#7a8296] border-[#111827]/10 dark:border-white/10',
+  EXCUSED: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20',
+  DISMISSED: 'bg-[#111827]/5 dark:bg-white/5 text-[#6b7487] dark:text-[#7a8296] border-[#111827]/10 dark:border-white/10',
+  GPS: 'bg-emerald-500/10 text-[#16a34a] dark:text-[#4cc38a] border-emerald-500/20',
+  BARCODE_SCAN: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20',
+  DYNAMIC_CODE: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20',
+  ACTIVE: 'bg-emerald-500/10 text-[#16a34a] dark:text-[#4cc38a] border-emerald-500/20',
+  VERIFICATION_OPEN: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20',
+  FINALIZED: 'bg-[#111827]/5 dark:bg-white/5 text-[#6b7487] dark:text-[#7a8296] border-[#111827]/10 dark:border-white/10',
+  REGISTERED: 'bg-emerald-500/10 text-[#16a34a] dark:text-[#4cc38a] border-emerald-500/20',
+  UNREGISTERED: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20',
 };
 
+function formatStatusLabel(status: string): string {
+  if (status === 'GPS') return 'GPS';
+  const words = status.replace(/_/g, ' ').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function StatusChip({ status }: { status: StatusType }) {
-  const cls = STYLES[status] || 'bg-slate-500/15 text-slate-500 border-slate-500/30';
+  const cls =
+    STYLES[status] ||
+    'bg-[#111827]/5 dark:bg-white/5 text-[#4b5565] dark:text-[#a3a9b8] border-[#111827]/10 dark:border-white/10';
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide border ${cls}`}
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border ${cls}`}
     >
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
-      {status.replace(/_/g, ' ')}
+      {formatStatusLabel(status)}
     </span>
   );
 }

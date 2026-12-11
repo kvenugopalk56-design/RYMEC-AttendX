@@ -309,24 +309,24 @@ export function AdminDashboard() {
   return (
     <AppShell tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab}>
       <div className="space-y-5">
-        <div className="liquid-glass rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="liquid-glass rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <span className="font-mono text-xs font-bold text-violet-500 uppercase">
+            <span className="font-mono text-xs font-medium text-[#2563EB] dark:text-[#3B82F6]">
               {user?.role === 'DEPT_ADMIN' ? `HOD • ${user.department?.code} Department` : 'Institution Governance'}
             </span>
-            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
+            <h1 className="text-2xl font-semibold text-[#111827] dark:text-[#eef0f5] mt-1">
               {user?.role === 'DEPT_ADMIN' ? 'Department Integrity & Analytics' : 'RYMEC AttendX Admin Command'}
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Real-time institution attendance intelligence, anomaly governance & academic operations
+            <p className="text-xs text-[#6b7487] dark:text-[#7a8296]">
+              Institution attendance intelligence, anomaly governance, and academic operations
             </p>
           </div>
           <button
             type="button"
             onClick={() => downloadCsv('/api/admin/export-report', 'rymec-attendx-report.csv')}
-            className="neu-btn px-4 py-2.5 bg-gradient-to-r from-blue-600 to-violet-600 text-white text-xs flex items-center gap-2 shadow-lg"
+            className="neu-btn px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs flex items-center gap-2"
           >
-            <Download className="h-4 w-4" /> Export Institution CSV
+            <Download className="h-4 w-4" strokeWidth={1.5} /> Export institution CSV
           </button>
         </div>
 

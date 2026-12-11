@@ -234,15 +234,15 @@ export function GpsAttendanceCard({
       </div>
 
       {alreadyMarked && displayReceipt ? (
-        <div className="rounded-2xl p-4 bg-emerald-500/10 border border-emerald-500/30 space-y-3">
-          <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-300">
-            <CheckCircle2 className="h-6 w-6 shrink-0" />
+        <div className="rounded-xl p-4 bg-emerald-500/10 border border-emerald-500/25 space-y-3">
+          <div className="flex items-center gap-2.5 text-[#16a34a] dark:text-[#4cc38a]">
+            <CheckCircle2 className="h-5 w-5 shrink-0" strokeWidth={1.75} />
             <div>
-              <p className="text-sm font-extrabold tracking-wide">
-                ATTENDANCE MARKED SUCCESSFULLY
+              <p className="text-sm font-semibold">
+                Attendance marked
               </p>
-              <p className="text-[11px] opacity-85">
-                Automatically verified via classroom GPS geofence — no faculty approval required.
+              <p className="text-xs opacity-85">
+                Automatically verified via classroom GPS geofence — no faculty approval required
               </p>
             </div>
           </div>
@@ -329,17 +329,17 @@ export function GpsAttendanceCard({
               type="button"
               onClick={handleMarkAttendance}
               disabled={submitting}
-              className="neu-btn w-full py-4 px-5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-extrabold tracking-wide shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2.5"
+              className="neu-btn w-full py-3.5 px-5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-medium flex items-center justify-center gap-2"
             >
               {submitting ? (
                 <>
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                  Verifying Classroom Location...
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Verifying classroom location
                 </>
               ) : (
                 <>
-                  <MapPin className="h-5 w-5" />
-                  MARK ATTENDANCE
+                  <MapPin className="h-4 w-4" strokeWidth={1.5} />
+                  Mark attendance
                 </>
               )}
             </button>
