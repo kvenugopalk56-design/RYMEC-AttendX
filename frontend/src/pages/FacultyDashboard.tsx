@@ -331,7 +331,9 @@ export function FacultyDashboard() {
         title: `Live Session Started (${selectedSectionCode})`,
         message:
           newMethod === 'GPS'
-            ? `GPS geofence anchored at your location (${newRoom}, ${newGpsRadius}m radius). Nearby students can mark attendance now.`
+            ? teacherCoords.gpsAccuracy && teacherCoords.gpsAccuracy > 50
+              ? `GPS anchored (${newRoom}, ${newGpsRadius}m). Note: your device reported ±${Math.round(teacherCoords.gpsAccuracy)}m Wi-Fi/IP accuracy; for tight 10m–30m classroom geofencing, launch from a phone.`
+              : `GPS geofence anchored at your location (${newRoom}, ${newGpsRadius}m radius).`
             : newMethod === 'BARCODE_SCAN'
               ? `Barcode scanner ready for ${newRoom}. Scan student College IDs.`
               : `Classroom ${newRoom} ready. Click Generate Code to open attendance.`,
