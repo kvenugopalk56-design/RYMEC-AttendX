@@ -1125,11 +1125,7 @@ router.post(
         });
       }
 
-      // Account for physical indoor GPS chip uncertainty (student up to 20m + teacher anchor 10m)
-      // while keeping the displayed geofence limit exact (10m/15m/20m/30m).
-      const effectiveRadius = allowedRadius + Math.min(body.accuracy, 20) + 10;
-
-      if (distanceMeters > effectiveRadius) {
+      if (distanceMeters > allowedRadius) {
         await prisma.verificationLog.create({
           data: {
             sessionId: session.id,
